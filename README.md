@@ -16,10 +16,12 @@ npm start        # http://localhost:5173 (+ LAN URL for your phone)
   name and price with its position: each big price is one offer; nearby text gives brand, name, pack
   size and old price; nearby photos widen the tap area. Prices are exact, never guessed.
   Taps on a photo next to a product go to the nearest product.
-- **Billa** – its PDF is only pictures, so `scripts/billa-ocr.js` reads the offers with free local
-  OCR (tesseract.js): brand, name and pack size, no prices. Misread words are corrected against the
-  week's Lidl/Kaufland product names plus `scripts/words.js`. Names can still be wrong (tap a name in
-  the list to fix it); a tap that misses every offer saves a picture of that spot instead.
+- **Billa** – its PDF is only pictures. `scripts/billa-ocr.js` finds where each offer is printed with
+  free local OCR (tesseract.js); `scripts/billa-text.js` then matches it to the text version of the
+  leaflet that Billa publishes for blind and partially sighted readers (ssbbilla.site, linked from
+  billa.bg/promocii), which gives the exact name, pack size, price, old price and discount. Offers
+  that can't be matched keep their OCR name (corrected against the week's Lidl/Kaufland words and
+  `scripts/words.js`) and no price. A tap that misses every offer saves a picture of that spot.
   OCR takes ~3 minutes for 50 pages and is cached per page in `cache/ocr/`.
 
 ## Hosting (GitHub Pages)
@@ -40,5 +42,6 @@ warning first, and one click on **Enable workflow** in the Actions tab restarts 
 - `scripts/sources.js` – finds the current leaflets (Lidl/Kaufland: Schwarz leaflet API, Billa: Publitas)
 - `scripts/fetch.js` – downloads page images and PDFs, writes `public/data/`, drops expired leaflets
 - `scripts/pdf-products.js` – product detection from the PDF text layer
-- `scripts/billa-ocr.js`, `scripts/words.js` – Billa product names via OCR
+- `scripts/billa-ocr.js`, `scripts/words.js` – where Billa's offers are on each page (OCR)
+- `scripts/billa-text.js` – exact Billa names and prices from the text version of the leaflet
 - `public/` – the mobile web app (no build step); the list is stored on the device (localStorage)

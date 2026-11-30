@@ -198,7 +198,14 @@ async function renderViewer(id, startPage) {
   if (cropMode) {
     pagesEl.append(h("p", { class: "hint" }, "Докосни продукт – ще запазим снимка му в списъка. Името можеш да го смениш после."));
   } else if (doc.ocr) {
-    pagesEl.append(h("p", { class: "hint" }, "Имената са разчетени автоматично и може да има грешки – докосни името в списъка, за да го поправиш. Без цени."));
+    const exact = doc.pages.some((pg) => pg.products?.some((p) => p.price != null));
+    pagesEl.append(
+      h("p", { class: "hint" },
+        exact
+          ? "Продуктите без цена са разчетени автоматично и може да има грешки – докосни името в списъка, за да го поправиш."
+          : "Имената са разчетени автоматично и може да има грешки – докосни името в списъка, за да го поправиш. Без цени.",
+      ),
+    );
   }
   for (const page of doc.pages) {
     const img = h("img", {

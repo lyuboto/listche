@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { CACHE, DATA, exists, get, pool, readJson, today, writeJson } from "./lib.js";
 import { createOcr, linesToProducts, ocrLines, vocabulary } from "./billa-ocr.js";
+import { applyOffers, billaTextOffers } from "./billa-text.js";
 import { extractProducts } from "./pdf-products.js";
 import { STORES } from "./sources.js";
 
@@ -72,6 +73,14 @@ for (const [store, discover] of Object.entries(STORES)) {
       try {
         perPage = await ocrBrochure(b, dir, ext);
         console.log(`  ${perPage.reduce((n, p) => n + p.length, 0)} products read with OCR`);
+        // Exact names and prices from Billa's text version of the leaflet, when it is for this week.
+        try {
+          const offers = await billaTextOffers(b);
+          if (offers) console.log(`  ${applyOffers(perPage, offers)} matched to ${offers.length} offers in the text version`);
+          else console.warn("  text version is missing or for another week: OCR names only");
+        } catch (err) {
+          console.warn(`  text version failed: ${err.message}`);
+        }
       } catch (err) {
         console.warn(`  OCR failed: ${err.message}`);
         delete b.ocr;
