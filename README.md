@@ -19,18 +19,15 @@ npm start        # http://localhost:5173 (+ LAN URL for your phone)
 - **Billa** – its PDF is only pictures, so a tap saves a picture of that spot to the list;
   tap the name in the list to give it one.
 
-## Hosting (Vercel + GitHub Actions)
+## Hosting (GitHub Pages)
 
-- Vercel builds the site itself: `vercel.json` runs `npm run update` and serves `public/`.
-  Leaflet data is not committed; every build fetches it fresh (about 50 MB of page images,
-  under the free plan's 100 MB static-file limit).
-- `.github/workflows/refresh.yml` calls a Vercel deploy hook every morning at 04:00 UTC, so new
-  leaflets appear without any commits. It can also be run by hand from the Actions tab.
-- If a store fails to load, the build fails on purpose and Vercel keeps serving the previous version.
+`.github/workflows/refresh.yml` runs `npm run update` and publishes `public/` to GitHub Pages
+every morning at 04:00 UTC, on every push to `main`, and on demand (Actions → Refresh leaflets →
+Run workflow). Leaflet data is not committed; each run fetches it fresh (about 100 MB of page
+images, Pages allows 1 GB). If a store fails to load, nothing is published and the site keeps
+its last good version.
 
-Setup: import the repo in Vercel (no settings to change), then in the Vercel project go to
-**Settings → Git → Deploy Hooks**, create a hook for `main`, and save its URL as the GitHub
-repository secret `VERCEL_DEPLOY_HOOK`.
+One-time setup: Settings → Pages → Source: **GitHub Actions**. Pages is free for public repos.
 
 GitHub pauses scheduled workflows in repositories with no commits for 60 days. It emails a
 warning first, and one click on **Enable workflow** in the Actions tab restarts it.

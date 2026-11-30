@@ -1,6 +1,6 @@
 // Downloads the current leaflets of every store into public/data.
 // Usage: npm run update [-- --store lidl]
-// Exits with code 1 when a store fails, so a scheduled Vercel build keeps the last good deployment.
+// Exits with code 1 when a store fails, so the scheduled publish stops and the site keeps the last good version.
 import fs from "node:fs/promises";
 import path from "node:path";
 import { CACHE, DATA, exists, get, pool, readJson, today, writeJson } from "./lib.js";

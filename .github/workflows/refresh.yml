@@ -1,19 +1,47 @@
-# Rebuilds the Vercel site every morning so new leaflets show up.
-# The Vercel build itself runs `npm run update`; this job only triggers it.
+# Fetches the current leaflets and publishes the app to GitHub Pages:
+# every morning, on every push to main, and on demand from the Actions tab.
+# If a store fails to load, the update exits with an error and nothing is published,
+# so the site keeps its last good version.
 name: Refresh leaflets
 
 on:
   schedule:
     - cron: "0 4 * * *" # 04:00 UTC = 06:00/07:00 in Sofia
+  push:
+    branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
 jobs:
-  rebuild:
+  build:
     runs-on: ubuntu-latest
     steps:
-      - name: Trigger Vercel deploy hook
-        env:
-          HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
-        run: |
-          if [ -z "$HOOK" ]; then echo "Secret VERCEL_DEPLOY_HOOK is not set"; exit 1; fi
-          curl -fsS -X POST "$HOOK"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run update
+      - run: du -sh public/data
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,8 +1,8 @@
 // Discovers the current leaflets for each store and normalises them to:
 // { id, store, title, start, end, pdf?, imageType, pages: [{ n, key, url, width?, height? }] }
 // `pdf` is set when the leaflet PDF has a text layer we can read products from.
-// Page images are the stores' ~1200 px versions so a deployment stays well under Vercel's
-// 100 MB static-file limit (about 45 MB for a typical week).
+// Page images are the stores' full-size versions (about 100 MB for a typical week;
+// GitHub Pages allows 1 GB).
 import { get } from "./lib.js";
 
 const SCHWARZ_API = "https://endpoints.leaflets.schwarz/v4/flyer";
@@ -23,7 +23,7 @@ async function schwarzFlyer(store, identifier, region) {
     pages: f.pages.map((p) => ({
       n: p.number,
       key: `${store}-${p.id}`,
-      url: p.image || p.zoom,
+      url: p.zoom || p.image,
       width: p.width,
       height: p.height,
     })),
@@ -75,7 +75,7 @@ export async function billa() {
       const [meta, spreads] = await Promise.all([get(`${base}/data.json`, { as: "json" }), get(`${base}/spreads.json`, { as: "json" })]);
       const pages = spreads
         .flatMap((sp) => sp.pages)
-        .map((p) => ({ n: p.number, key: `billa-${p.id}`, url: `https://view.publitas.com${p.images.at1200 || p.images.at1600}` }))
+        .map((p) => ({ n: p.number, key: `billa-${p.id}`, url: `https://view.publitas.com${p.images.at1600 || p.images.at1200}` }))
         .sort((a, b) => a.n - b.n);
       // Slugs look like ..._26-11-02-12-2026_... (dd-mm-dd-mm-yyyy)
       const m = slug.match(/(\d{2})-(\d{2})-(\d{2})-(\d{2})-(\d{4})/);
