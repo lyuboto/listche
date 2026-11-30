@@ -1,0 +1,15 @@
+{
+  "name": "listche",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "update": "node scripts/fetch.js",
+    "start": "node scripts/serve.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "pdfjs-dist": "^4.10.38"
+  }
+}

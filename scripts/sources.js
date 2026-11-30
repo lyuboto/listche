@@ -1,0 +1,106 @@
+// Discovers the current leaflets for each store and normalises them to:
+// { id, store, title, start, end, pdf?, imageType, pages: [{ n, key, url, width?, height? }] }
+// `pdf` is set when the leaflet PDF has a text layer we can read products from.
+// Page images are the stores' ~1200 px versions so a deployment stays well under Vercel's
+// 100 MB static-file limit (about 45 MB for a typical week).
+import { get } from "./lib.js";
+
+const SCHWARZ_API = "https://endpoints.leaflets.schwarz/v4/flyer";
+
+async function schwarzFlyer(store, identifier, region) {
+  const url = `${SCHWARZ_API}?flyer_identifier=${encodeURIComponent(identifier)}&region_id=${region}&region_code=${region}`;
+  const data = await get(url, { as: "json" });
+  const f = data?.flyer;
+  if (!data?.success || !f?.pages?.length) return null;
+  return {
+    id: `${store}-${f.id}`,
+    store,
+    title: f.title || f.name || identifier,
+    start: f.offerStartDate || f.startDate || null,
+    end: f.offerEndDate || f.endDate || null,
+    pdf: f.pdfUrl || null,
+    imageType: "webp", // the image server sends WebP when asked, about a third smaller than JPEG
+    pages: f.pages.map((p) => ({
+      n: p.number,
+      key: `${store}-${p.id}`,
+      url: p.image || p.zoom,
+      width: p.width,
+      height: p.height,
+    })),
+  };
+}
+
+export async function lidl() {
+  const html = await get("https://www.lidl.bg/c/broshura/s10020060");
+  const slugs = [...new Set([...html.matchAll(/\/l\/bg\/broshura\/([^/"]+)\/ar\/(\d+)/g)].map((m) => `${m[1]}|${m[2]}`))];
+  const out = [];
+  for (const s of slugs) {
+    const [slug, region] = s.split("|");
+    try {
+      const b = await schwarzFlyer("lidl", slug, region);
+      if (b) out.push(b);
+    } catch (err) {
+      console.warn(`  lidl ${slug}: ${err.message}`);
+    }
+  }
+  return out;
+}
+
+export async function kaufland() {
+  const html = await get("https://www.kaufland.bg/broshuri.html");
+  const ids = [...new Set([...html.matchAll(/leaflets\.kaufland\.com\/bg-BG\/([^/"']+)\/ar\/(\d+)/g)].map((m) => `${m[1]}|${m[2]}`))];
+  const out = [];
+  for (const s of ids) {
+    const [id, region] = s.split("|");
+    try {
+      const b = await schwarzFlyer("kaufland", id, region);
+      if (b) out.push(b);
+    } catch (err) {
+      console.warn(`  kaufland ${id}: ${err.message}`);
+    }
+  }
+  return out;
+}
+
+export async function billa() {
+  const html = await get("https://www.billa.bg/promocii/sedmichna-broshura");
+  // Only the leaflets, not the terms & conditions documents that are also hosted on Publitas.
+  const slugs = [...new Set([...html.matchAll(/view\.publitas\.com\/billa-bulgaria\/([a-z0-9_-]+)/gi)].map((m) => m[1]))].filter(
+    (s) => /leaflet|broshur/i.test(s) && !/terms|rules|_tc|docx/i.test(s),
+  );
+  const out = [];
+  for (const slug of slugs) {
+    try {
+      const base = `https://view.publitas.com/billa-bulgaria/${slug}`;
+      const [meta, spreads] = await Promise.all([get(`${base}/data.json`, { as: "json" }), get(`${base}/spreads.json`, { as: "json" })]);
+      const pages = spreads
+        .flatMap((sp) => sp.pages)
+        .map((p) => ({ n: p.number, key: `billa-${p.id}`, url: `https://view.publitas.com${p.images.at1200 || p.images.at1600}` }))
+        .sort((a, b) => a.n - b.n);
+      // Slugs look like ..._26-11-02-12-2026_... (dd-mm-dd-mm-yyyy)
+      const m = slug.match(/(\d{2})-(\d{2})-(\d{2})-(\d{2})-(\d{4})/);
+      let start = null;
+      let end = null;
+      if (m) {
+        const [, d1, m1, d2, m2, y] = m;
+        const y1 = Number(m1) > Number(m2) ? Number(y) - 1 : Number(y);
+        start = `${y1}-${m1}-${d1}`;
+        end = `${y}-${m2}-${d2}`;
+      }
+      out.push({
+        id: `billa-${meta.id}`,
+        store: "billa",
+        title: start ? `Седмична брошура` : meta.sourceDocumentTitle || slug,
+        start,
+        end,
+        imageType: "jpg",
+        pages,
+      });
+    } catch (err) {
+      console.warn(`  billa ${slug}: ${err.message}`);
+    }
+  }
+  return out;
+}
+
+export const STORES = { lidl, kaufland, billa };
