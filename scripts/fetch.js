@@ -37,6 +37,31 @@ for (const [store, discover] of Object.entries(STORES)) {
   refreshed.add(store);
   for (const b of brochures) {
     if (b.end && b.end < today()) continue; // expired
+    // Products + tap areas from the PDF text layer. Pages without one (Billa) get
+    // products: null, which the app treats as "tap to save a picture".
+    let perPage = [];
+    if (b.pdf) {
+      try {
+        const pdfFile = path.join(CACHE, "pdfs", `${b.id}.pdf`);
+        if (!(await exists(pdfFile))) {
+          await fs.mkdir(path.dirname(pdfFile), { recursive: true });
+          await fs.writeFile(pdfFile, await get(b.pdf, { as: "buffer" }));
+        }
+        perPage = await extractProducts(pdfFile);
+        if (perPage.length !== b.pages.length) console.warn(`  PDF has ${perPage.length} pages, viewer has ${b.pages.length}`);
+        const found = perPage.reduce((n, p) => n + (p?.length || 0), 0);
+        // A PDF with real text but not a single price is not an offers leaflet (e.g. Lidl's
+        // "Заслужава си" brochure about improved recipes): leave it out.
+        if (found === 0 && perPage.some(Boolean)) {
+          console.log(`  ${b.title}: no prices in the leaflet, skipped`);
+          continue;
+        }
+        console.log(`  ${b.title}: ${found} products found`);
+      } catch (err) {
+        console.warn(`  could not read products from PDF: ${err.message}`);
+      }
+    }
+
     const dir = path.join(DATA, "img", b.id);
     await fs.mkdir(dir, { recursive: true });
     const ext = b.imageType || "jpg";
@@ -51,23 +76,6 @@ for (const [store, discover] of Object.entries(STORES)) {
     if (process.stdout.isTTY) process.stdout.write("\n");
     else console.log(`  ${b.title} — ${b.pages.length} pages`);
 
-    // Products + tap areas from the PDF text layer. Pages without one (Billa) get
-    // products: null, which the app treats as "tap to save a picture".
-    let perPage = [];
-    if (b.pdf) {
-      try {
-        const pdfFile = path.join(CACHE, "pdfs", `${b.id}.pdf`);
-        if (!(await exists(pdfFile))) {
-          await fs.mkdir(path.dirname(pdfFile), { recursive: true });
-          await fs.writeFile(pdfFile, await get(b.pdf, { as: "buffer" }));
-        }
-        perPage = await extractProducts(pdfFile);
-        if (perPage.length !== b.pages.length) console.warn(`  PDF has ${perPage.length} pages, viewer has ${b.pages.length}`);
-        console.log(`  ${perPage.reduce((n, p) => n + (p?.length || 0), 0)} products found`);
-      } catch (err) {
-        console.warn(`  could not read products from PDF: ${err.message}`);
-      }
-    }
     // Picture-only leaflets (Billa): read the offers' names with OCR.
     if (b.ocr) {
       try {
