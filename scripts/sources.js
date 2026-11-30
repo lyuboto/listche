@@ -94,6 +94,7 @@ export async function billa() {
         start,
         end,
         imageType: "jpg",
+        ocr: true, // the PDF is only pictures: names are read with OCR
         pages,
       });
     } catch (err) {

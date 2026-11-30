@@ -10,7 +10,7 @@ import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 const PRICE = /^(\d{1,4})[.,](\d{2})\s*(€|лв\.?)?\s*\*?$/;
 const DISCOUNT = /^-\s?\d{1,2}\s?%$/;
-const QUANTITY = /\d\s*(x\s*\d+\s*)?(g|kg|ml|l|г|гр|кг|мл|л|бр|м|см|cl)(?!\p{L})|\/\s*(опаковка|onakoвka|кг|бр|л)/iu;
+export const QUANTITY = /\d\s*(x\s*\d+\s*)?(g|kg|ml|l|г|гр|кг|мл|л|бр|м|см|cl)(?!\p{L})|\/\s*(опаковка|onakoвka|кг|бр|л)/iu;
 const NOISE = /^(акция|цена|(супер|топ|ниска|мега|нова) цена|€|лв\.?|\*|ново|new|xtra|lidl plus|клас:? ?i+|%|-|\d{1,3}|xxl( .*)?|xtra( .*)?)$/i;
 
 const area = (b) => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
@@ -202,7 +202,7 @@ function pageProducts(items, images) {
 
 // When no photo was found for a product (Kaufland pages are one flattened picture),
 // assume it sits above the text and stretch the tap area upwards until it would touch another product.
-function growUp(box, others) {
+export function growUp(box, others) {
   const [x0, y0, x1, y1] = box;
   const limit = Math.max(4, y0 - Math.min(25, Math.max(12, (y1 - y0) * 2.5)));
   let top = y0;

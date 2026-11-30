@@ -197,6 +197,8 @@ async function renderViewer(id, startPage) {
   const cropMode = doc.pages.every((pg) => !pg.products);
   if (cropMode) {
     pagesEl.append(h("p", { class: "hint" }, "Докосни продукт – ще запазим снимка му в списъка. Името можеш да го смениш после."));
+  } else if (doc.ocr) {
+    pagesEl.append(h("p", { class: "hint" }, "Имената са разчетени автоматично и може да има грешки – докосни името в списъка, за да го поправиш. Без цени."));
   }
   for (const page of doc.pages) {
     const img = h("img", {
@@ -218,6 +220,7 @@ async function renderViewer(id, startPage) {
       if (!page.products) return addCrop(doc, page, img, x, y);
       const p = nearestProduct(page.products, x, y);
       if (p) addFromPage(doc, page, p, img, el.querySelector(`.hot[data-i="${page.products.indexOf(p)}"]`));
+      else if (doc.ocr) addCrop(doc, page, img, x, y); // OCR misses some offers: keep a picture instead
       else toast("Няма продукт тук");
     });
     // Larger boxes first so smaller (more specific) ones sit on top.

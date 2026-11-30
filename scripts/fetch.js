@@ -4,6 +4,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { CACHE, DATA, exists, get, pool, readJson, today, writeJson } from "./lib.js";
+import { createOcr, linesToProducts, ocrLines, vocabulary } from "./billa-ocr.js";
 import { extractProducts } from "./pdf-products.js";
 import { STORES } from "./sources.js";
 
@@ -14,6 +15,7 @@ const index = [];
 const keep = new Set();
 const refreshed = new Set(); // stores whose discovery succeeded this run
 const failed = [];
+const livePages = new Set(); // page keys, for clearing the OCR cache
 
 for (const [store, discover] of Object.entries(STORES)) {
   if (only && store !== only) continue;
@@ -65,9 +67,20 @@ for (const [store, discover] of Object.entries(STORES)) {
         console.warn(`  could not read products from PDF: ${err.message}`);
       }
     }
+    // Picture-only leaflets (Billa): read the offers' names with OCR.
+    if (b.ocr) {
+      try {
+        perPage = await ocrBrochure(b, dir, ext);
+        console.log(`  ${perPage.reduce((n, p) => n + p.length, 0)} products read with OCR`);
+      } catch (err) {
+        console.warn(`  OCR failed: ${err.message}`);
+        delete b.ocr;
+      }
+    }
+    for (const p of b.pages) livePages.add(p.key);
     b.pages = b.pages.map(({ url, ...p }, i) => ({ ...p, products: perPage[i] ?? null }));
     delete b.pdf;
-    delete b.imageType;
+    delete b.imageType; // b.ocr stays: the app shows names as OCR guesses and saves a picture for other taps
     await writeJson(path.join(DATA, "b", `${b.id}.json`), b);
     keep.add(b.id);
     index.push({ id: b.id, store: b.store, title: b.title, start: b.start, end: b.end, cover: b.pages[0]?.img, pageCount: b.pages.length });
@@ -88,8 +101,48 @@ for (const dir of [path.join(DATA, "b"), path.join(DATA, "img"), path.join(CACHE
     if (!live.has(name.replace(/\.(json|pdf)$/, ""))) await fs.rm(path.join(dir, name), { recursive: true, force: true });
   }
 }
+if (!only) {
+  for (const name of await fs.readdir(path.join(CACHE, "ocr")).catch(() => [])) {
+    if (!livePages.has(name.replace(/\.json$/, ""))) await fs.rm(path.join(CACHE, "ocr", name), { force: true });
+  }
+}
 console.log(`\n${all.length} brochures in public/data/index.json`);
 if (failed.length) {
   console.error(`Failed: ${failed.join(", ")}`);
   process.exitCode = 1;
+}
+
+// OCR is slow (~5 s a page), so raw lines are cached per page; leaflets change weekly.
+// Names are corrected against the words of the Lidl/Kaufland products written in this run or earlier.
+async function ocrBrochure(b, dir, ext) {
+  const others = [];
+  for (const name of await fs.readdir(path.join(DATA, "b")).catch(() => [])) {
+    if (!name.startsWith(`${b.store}-`)) others.push(await readJson(path.join(DATA, "b", name)));
+  }
+  const vocab = vocabulary(others.filter(Boolean));
+  const cacheDir = path.join(CACHE, "ocr");
+  await fs.mkdir(cacheDir, { recursive: true });
+  const todo = [];
+  const lines = await Promise.all(b.pages.map(async (p) => readJson(path.join(cacheDir, `${p.key}.json`))));
+  b.pages.forEach((p, i) => lines[i] || todo.push(i));
+  if (todo.length) {
+    const workers = await Promise.all(Array.from({ length: Math.min(3, todo.length) }, () => createOcr(path.join(CACHE, "tessdata"))));
+    let done = 0;
+    const free = [...workers];
+    await pool(todo, workers.length, async (i) => {
+      const worker = free.pop();
+      const p = b.pages[i];
+      try {
+        lines[i] = await ocrLines(worker, path.join(dir, `${p.n}.${ext}`));
+      } finally {
+        free.push(worker);
+      }
+      await writeJson(path.join(cacheDir, `${p.key}.json`), lines[i]);
+      done++;
+      if (process.stdout.isTTY) process.stdout.write(`\r  OCR ${done}/${todo.length} pages`);
+    });
+    if (process.stdout.isTTY) process.stdout.write("\n");
+    await Promise.all(workers.map((w) => w.terminate()));
+  }
+  return lines.map((l) => linesToProducts(l, vocab));
 }

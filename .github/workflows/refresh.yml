@@ -30,6 +30,14 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # Billa OCR takes a few minutes; its results are cached per page (leaflets change weekly).
+      - uses: actions/cache@v4
+        with:
+          path: |
+            cache/ocr
+            cache/tessdata
+          key: ocr-${{ github.run_id }}
+          restore-keys: ocr-
       - run: npm run update
       - run: du -sh public/data
       - uses: actions/upload-pages-artifact@v3
