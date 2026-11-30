@@ -127,7 +127,7 @@ function blocksToProducts(blocks, vocab) {
     if (!name || letters(name) < 3) continue;
     const quantity = block.find((l, i) => kinds[i] === "qty");
     let box = block.reduce((b, l) => [Math.min(b[0], l.box[0]), Math.min(b[1], l.box[1]), Math.max(b[2], l.box[2]), Math.max(b[3], l.box[3])], [100, 100, 0, 0]);
-    products.push({ name, brand: nameLines.length ? brand : null, quantity: quantity?.str ?? null, box });
+    products.push({ name, brand: nameLines.length ? brand : null, quantity: quantity?.str ?? null, box, core: box.map((v) => Math.round(v * 10) / 10) });
   }
   // The price sits to the right of the text and the photo above it: widen each box to the
   // right (up to the next offer) and let it grow upwards like the photo-less PDF products.
@@ -144,6 +144,7 @@ function blocksToProducts(blocks, vocab) {
     oldPrice: null,
     discount: null,
     box: growUp(p.box, products.filter((_, j) => j !== i).map((o) => o.box)),
+    core: p.core,
   }));
 }
 

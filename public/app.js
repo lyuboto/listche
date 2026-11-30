@@ -213,12 +213,14 @@ async function renderViewer(id, startPage) {
     // Taps outside a product's text area (e.g. on its photo) go to the nearest product;
     // pages without product data save a picture of the tapped spot.
     el.addEventListener("click", (e) => {
-      if (e.target.closest(".hot")) return;
+      if (e.target.closest(".hot") && e.detail === 0) return; // keyboard: the button adds its own product
       const r = el.getBoundingClientRect();
       const x = ((e.clientX - r.left) / r.width) * 100;
       const y = ((e.clientY - r.top) / r.height) * 100;
       if (!page.products) return addCrop(doc, page, img, x, y);
-      const p = nearestProduct(page.products, x, y);
+      // OCR misses some offers, so on those leaflets a tap outside every box saves a picture
+      // rather than guessing the neighbouring product.
+      const p = pickProduct(page.products, x, y, doc.ocr ? 0 : 14);
       if (p) addFromPage(doc, page, p, img, el.querySelector(`.hot[data-i="${page.products.indexOf(p)}"]`));
       else if (doc.ocr) addCrop(doc, page, img, x, y); // OCR misses some offers: keep a picture instead
       else toast("Няма продукт тук");
@@ -232,7 +234,8 @@ async function renderViewer(id, startPage) {
         style: `left:${x0}%;top:${y0}%;width:${x1 - x0}%;height:${y1 - y0}%`,
         "aria-label": `Добави ${p.name}`,
         "data-i": page.products.indexOf(p),
-        onclick: () => addFromPage(doc, page, p, img, btn),
+        // Pointer taps are resolved by the page (overlapping boxes); keyboard Enter/Space adds this one.
+        onclick: (e) => e.detail === 0 && addFromPage(doc, page, p, img, btn),
       });
       if (list.some((i) => i.uid === uid(doc, page, p))) btn.classList.add("added");
       el.append(btn);
@@ -244,17 +247,23 @@ async function renderViewer(id, startPage) {
 }
 const area = ([x0, y0, x1, y1]) => (x1 - x0) * (y1 - y0);
 
-// Photos sit left of or above their product's text, so distances in those directions count less.
-function nearestProduct(products, x, y) {
+// Which product a tap at (x, y) in page % means. Each product has an exact core (its name and
+// price) and a wider box that also guesses where its photo is; guessed boxes can overlap.
+//  1. A tap on a product's core is that product.
+//  2. Otherwise, among the products whose box contains the tap (or, if none, those within `reach`
+//     page-%), the one whose core is closest wins. Photos sit left of or above their text and almost never
+//     below it, so distance left/above counts less and distance below counts much more.
+function pickProduct(products, x, y, reach = 14) {
+  const core = (p) => p.core || p.box;
+  const inside = (b) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
+  const onCore = products.filter((p) => inside(core(p))).sort((a, b) => area(core(a)) - area(core(b)));
+  if (onCore.length) return onCore[0];
+  const dist = ([x0, y0, x1, y1]) =>
+    Math.hypot(x < x0 ? (x0 - x) * 0.6 : Math.max(0, x - x1), y < y0 ? (y0 - y) * 0.6 : Math.max(0, y - y1) * 2.5);
+  let candidates = products.filter((p) => inside(p.box));
+  if (!candidates.length) candidates = products.filter((p) => dist(p.box) < reach);
   let best = null;
-  let bestD = 14;
-  for (const p of products) {
-    const [x0, y0, x1, y1] = p.box;
-    const dx = x < x0 ? (x0 - x) * 0.6 : Math.max(0, x - x1);
-    const dy = y < y0 ? (y0 - y) * 0.6 : Math.max(0, y - y1);
-    const d = Math.hypot(dx, dy);
-    if (d < bestD) [best, bestD] = [p, d];
-  }
+  for (const p of candidates) if (!best || dist(core(p)) < dist(core(best))) best = p;
   return best;
 }
 

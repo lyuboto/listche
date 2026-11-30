@@ -193,6 +193,7 @@ function pageProducts(items, images) {
         oldPrice: oldPrice ? num(oldPrice.str) : null,
         discount: discount?.str.replace(/\s/g, "") ?? null,
         box: round(clip(box)),
+        core: round(clip(p.text)), // name + price only: exact, used to decide between overlapping boxes
         noPhoto: !p.images.some((img) => area(img) > 60), // logos and badges are not product photos
       };
     })
