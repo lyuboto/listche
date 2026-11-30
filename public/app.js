@@ -66,6 +66,8 @@ function updateBadge() {
 const eur = (n) => (n == null ? "" : `${n.toFixed(2).replace(".", ",")} €`);
 const date = (iso) => (iso ? iso.slice(8, 10) + "." + iso.slice(5, 7) : "");
 const isDateTitle = (t) => /^\d{2}\.\d{2}\.\d{4}/.test(t || "");
+const todayISO = () => new Date().toLocaleDateString("sv"); // YYYY-MM-DD in local time
+const expired = (item) => Boolean(item.until && item.until < todayISO());
 function validity(b) {
   if (!b.start && !b.end) return "";
   return `${date(b.start)} – ${date(b.end)}`;
@@ -162,7 +164,108 @@ async function renderHome() {
   };
   if (!stores.includes(prefs.store)) prefs.store = "all";
   draw();
-  $view.replaceChildren(chips, grid);
+
+  // Search across every current offer; while a query is typed, results replace the leaflet grid.
+  const results = h("div", { class: "results", hidden: true });
+  const input = h("input", {
+    type: "search",
+    placeholder: "Търси във всички брошури, напр. мляко",
+    "aria-label": "Търси продукт",
+    enterkeyhint: "search",
+    autocomplete: "off",
+  });
+  let timer;
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const q = input.value.trim();
+      prefs.query = q;
+      save(PREFS_KEY, prefs);
+      const searching = q.length >= 2;
+      chips.hidden = grid.hidden = searching;
+      results.hidden = !searching;
+      if (searching) renderResults(results, await searchOffers(q), q);
+    }, 150);
+  });
+  input.addEventListener("keydown", (e) => e.key === "Enter" && input.blur()); // closes the phone keyboard
+  $view.replaceChildren(h("div", { class: "search" }, input), chips, grid, results);
+  if (prefs.query) {
+    input.value = prefs.query;
+    input.dispatchEvent(new Event("input"));
+  }
+}
+
+// ---------- search ----------
+let offersCache = null;
+async function allOffers() {
+  if (!offersCache) {
+    const docs = await Promise.all((await getIndex()).map((b) => getBrochure(b.id).catch(() => null)));
+    offersCache = docs.filter(Boolean).flatMap((doc) =>
+      doc.pages.flatMap((page) =>
+        (page.products || []).map((p) => ({ doc, page, p, text: [p.brand, p.name, p.quantity].filter(Boolean).join(" ").toLowerCase() })),
+      ),
+    );
+  }
+  return offersCache;
+}
+
+// Every word must appear; longer words lose their last letter so endings don't matter
+// ("домати" finds "домат", "ябълки" finds "ябълка"). Cheapest first, offers without a price last.
+async function searchOffers(query) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean).map((w) => (w.length >= 5 ? w.slice(0, -1) : w));
+  return (await allOffers())
+    .filter((o) => words.every((w) => o.text.includes(w)))
+    .sort((a, b) => (a.p.price ?? Infinity) - (b.p.price ?? Infinity));
+}
+
+function renderResults(el, found, query) {
+  if (!found.length) {
+    el.replaceChildren(h("div", { class: "empty" }, `Няма оферти за „${query}“ в брошурите тази седмица.`));
+    return;
+  }
+  const shown = found.slice(0, 60);
+  el.replaceChildren(
+    h("p", { class: "result-count" }, found.length > shown.length ? `${found.length} оферти, първите ${shown.length}` : `${found.length} ${found.length === 1 ? "оферта" : "оферти"}`),
+    h("section", { class: "group" }, ...shown.map(resultRow)),
+  );
+}
+
+function resultRow({ doc, page, p }) {
+  const img = h("img", { src: page.img, alt: "", loading: "lazy", decoding: "async" });
+  // Show the product's box from the page image, scaled to fit the square.
+  img.addEventListener("load", () => {
+    const [x0, y0, x1, y1] = p.box;
+    const w = ((x1 - x0) / 100) * img.naturalWidth;
+    const hh = ((y1 - y0) / 100) * img.naturalHeight;
+    const size = img.parentElement.clientWidth || 56;
+    const scale = Math.min(size / w, size / hh);
+    Object.assign(img.style, {
+      width: `${img.naturalWidth * scale}px`,
+      left: `${(size - w * scale) / 2 - (x0 / 100) * img.naturalWidth * scale}px`,
+      top: `${(size - hh * scale) / 2 - (y0 / 100) * img.naturalHeight * scale}px`,
+      opacity: 1,
+    });
+  }, { once: true });
+  const added = () => list.some((i) => i.uid === uid(doc, page, p));
+  const btn = h("button", { class: "add", "aria-label": `Добави ${p.name}` }, added() ? "✓" : "+");
+  const row = h("div", { class: "result" },
+    h("a", { class: "sthumb", href: `#/b/${encodeURIComponent(doc.id)}/${page.n}`, "aria-label": "Виж в брошурата" }, img),
+    h("div", { class: "info" },
+      h("div", { class: "name" }, p.name),
+      h("div", { class: "detail" },
+        p.price != null ? h("span", { class: "price" }, eur(p.price)) : null,
+        p.oldPrice != null ? h("span", { class: "old" }, eur(p.oldPrice)) : null,
+        [p.brand, p.quantity].filter(Boolean).length ? ` ${p.price != null ? "· " : ""}${[p.brand, p.quantity].filter(Boolean).join(" · ")}` : "",
+      ),
+      h("div", { class: "detail" }, h("span", { class: `store ${doc.store}` }, STORES[doc.store] || doc.store), ` до ${date(doc.end)}`, p.note ? h("span", { class: "note" }, ` · ${p.note}`) : null),
+    ),
+    btn,
+  );
+  btn.addEventListener("click", () => {
+    addFromPage(doc, page, p, img, null);
+    btn.textContent = "✓";
+  });
+  return row;
 }
 
 // ---------- viewer ----------
@@ -400,8 +503,11 @@ function renderList() {
     h("button", { class: "icon-btn", "aria-label": "Сподели", title: "Сподели", onclick: shareList }, svg(ICON.share)),
   );
   const open = list.filter((i) => !i.done);
-  const total = open.reduce((s, i) => s + (i.price ?? 0) * i.qty, 0);
-  const unknown = open.filter((i) => i.price == null).length;
+  // Prices of offers whose leaflet has ended no longer apply, so they stay out of the total.
+  const current = open.filter((i) => !expired(i));
+  const total = current.reduce((s, i) => s + (i.price ?? 0) * i.qty, 0);
+  const unknown = current.filter((i) => i.price == null).length;
+  const ended = open.length - current.length;
 
   const input = h("input", { placeholder: "Добави нещо друго…", enterkeyhint: "done", "aria-label": "Нов продукт" });
   const form = h("form", {
@@ -426,7 +532,8 @@ function renderList() {
   }
 
   const head = h("div", { class: "list-head" },
-    h("span", { class: "total" }, "Общо ", h("b", {}, eur(total)), unknown ? ` + ${unknown} без цена` : ""),
+    h("span", { class: "total" }, "Общо ", h("b", {}, eur(total)),
+      [unknown && `${unknown} без цена`, ended && `${ended} с изтекла оферта`].filter(Boolean).map((t) => ` + ${t}`).join("")),
     h("span", { class: "total" }, `${open.length} от ${list.length}`),
   );
 
@@ -474,7 +581,9 @@ function itemRow(item) {
   const details = [item.brand, item.quantity].filter(Boolean).join(" · ");
   const nameEl = h("button", { class: "name", title: "Смени името", onclick: () => rename(item, nameEl) }, item.name);
   if (item.unnamed) nameEl.classList.add("unnamed");
-  const row = h("div", { class: `item${item.done ? " done" : ""}${manual ? " manual" : ""}${item.unnamed ? " photo" : ""}` },
+  const old = !manual && expired(item);
+  const thumb = item.thumb ? h("img", { class: "thumb", src: item.thumb, alt: "" }) : h("div", { class: "thumb" });
+  const row = h("div", { class: `item${item.done ? " done" : ""}${manual ? " manual" : ""}${item.unnamed ? " photo" : ""}${old ? " expired" : ""}` },
     h("button", {
       class: "check",
       "aria-label": item.done ? "Отбележи като некупено" : "Отбележи като купено",
@@ -486,9 +595,9 @@ function itemRow(item) {
     }, svg(ICON.check, 'stroke-width="3"')),
     manual
       ? null
-      : h("a", { href: `#/b/${encodeURIComponent(item.brochure)}/${item.page}`, "aria-label": "Виж в брошурата" },
-          item.thumb ? h("img", { class: "thumb", src: item.thumb, alt: "" }) : h("div", { class: "thumb" }),
-        ),
+      : old
+        ? thumb // the leaflet is gone from the site, so there is nothing to link to
+        : h("a", { href: `#/b/${encodeURIComponent(item.brochure)}/${item.page}`, "aria-label": "Виж в брошурата" }, thumb),
     h("div", { class: "info" },
       nameEl,
       (details || item.price != null) &&
@@ -497,12 +606,14 @@ function itemRow(item) {
           item.oldPrice != null ? h("span", { class: "old" }, eur(item.oldPrice)) : null,
           details ? ` ${item.price != null ? "· " : ""}${details}` : "",
         ),
-      (item.note || item.until) &&
-        h("div", { class: "detail" },
-          item.note ? h("span", { class: "note" }, item.note) : null,
-          item.note && item.until ? " · " : "",
-          item.until ? `до ${date(item.until)}` : "",
-        ),
+      old
+        ? h("div", { class: "detail" }, h("span", { class: "ended" }, `Офертата изтече на ${date(item.until)}`))
+        : (item.note || item.until) &&
+          h("div", { class: "detail" },
+            item.note ? h("span", { class: "note" }, item.note) : null,
+            item.note && item.until ? " · " : "",
+            item.until ? `до ${date(item.until)}` : "",
+          ),
     ),
     h("div", { class: "qty" },
       h("button", {

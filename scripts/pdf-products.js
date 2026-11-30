@@ -179,7 +179,8 @@ function pageProducts(items, images) {
       const quantity = [...rest, ...title].find((l) => QUANTITY.test(l.str) && /\d/.test(l.str));
       const nameLines = title.filter((l) => !brandLines.includes(l) && l !== quantity);
       const brand = brandLines.map((l) => l.str).join(" ") || null;
-      const name = nameLines.map((l) => l.str).join(" ").replace(/\s+/g, " ").trim() || brand;
+      // Footnotes printed under a name start with "*" ("* Цената не включва амбалаж"): cut them off.
+      const name = nameLines.map((l) => l.str).join(" ").replace(/\s+\*.*$/, "").replace(/\s+/g, " ").trim() || brand;
       const oldPrice = p.small.find((it) => PRICE.test(it.str) && num(it.str) > num(p.anchor.str));
       const discount = p.small.find((it) => DISCOUNT.test(it.str));
       let box = p.text;
