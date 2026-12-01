@@ -63,7 +63,9 @@ export async function kaufland() {
 }
 
 export async function billa() {
-  const html = await get("https://www.billa.bg/promocii/sedmichna-broshura");
+  // The current leaflet and, from about Monday, next week's one (on a page of its own).
+  const pages = ["https://www.billa.bg/promocii/sedmichna-broshura", "https://www.billa.bg/billa-predstoyascha-broshura"];
+  const html = (await Promise.all(pages.map((u, i) => get(u).catch((err) => (i ? "" : Promise.reject(err)))))).join("\n");
   // Only the leaflets, not the terms & conditions documents that are also hosted on Publitas.
   const slugs = [...new Set([...html.matchAll(/view\.publitas\.com\/billa-bulgaria\/([a-z0-9_-]+)/gi)].map((m) => m[1]))].filter(
     (s) => /leaflet|broshur/i.test(s) && !/terms|rules|_tc|docx/i.test(s),

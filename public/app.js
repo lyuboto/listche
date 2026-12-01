@@ -68,6 +68,7 @@ const date = (iso) => (iso ? iso.slice(8, 10) + "." + iso.slice(5, 7) : "");
 const isDateTitle = (t) => /^\d{2}\.\d{2}\.\d{4}/.test(t || "");
 const todayISO = () => new Date().toLocaleDateString("sv"); // YYYY-MM-DD in local time
 const expired = (item) => Boolean(item.until && item.until < todayISO());
+const upcoming = (b) => Boolean(b.start && b.start > todayISO());
 function validity(b) {
   if (!b.start && !b.end) return "";
   return `${date(b.start)} – ${date(b.end)}`;
@@ -148,7 +149,10 @@ async function renderHome() {
         }, s === "all" ? "Всички" : STORES[s] || s),
       ),
     );
-    const shown = all.filter((b) => prefs.store === "all" || b.store === prefs.store);
+    // Current leaflets first, then the ones that start later (e.g. next week's Billa).
+    const shown = all
+      .filter((b) => prefs.store === "all" || b.store === prefs.store)
+      .sort((a, b) => upcoming(a) - upcoming(b));
     grid.replaceChildren(
       ...shown.map((b) =>
         h("a", { class: "card", href: `#/b/${encodeURIComponent(b.id)}` },
@@ -156,7 +160,7 @@ async function renderHome() {
           h("div", { class: "meta" },
             h("span", { class: `store ${b.store}` }, STORES[b.store] || b.store),
             isDateTitle(b.title) ? null : h("span", { class: "title" }, b.title),
-            h("span", { class: "sub" }, `${validity(b)} · ${b.pageCount} стр.`),
+            h("span", { class: "sub" }, upcoming(b) ? h("b", { class: "soon" }, "Предстояща · ") : null, `${validity(b)} · ${b.pageCount} стр.`),
           ),
         ),
       ),
@@ -257,7 +261,7 @@ function resultRow({ doc, page, p }) {
         p.oldPrice != null ? h("span", { class: "old" }, eur(p.oldPrice)) : null,
         [p.brand, p.quantity].filter(Boolean).length ? ` ${p.price != null ? "· " : ""}${[p.brand, p.quantity].filter(Boolean).join(" · ")}` : "",
       ),
-      h("div", { class: "detail" }, h("span", { class: `store ${doc.store}` }, STORES[doc.store] || doc.store), ` до ${date(doc.end)}`, p.note ? h("span", { class: "note" }, ` · ${p.note}`) : null),
+      h("div", { class: "detail" }, h("span", { class: `store ${doc.store}` }, STORES[doc.store] || doc.store), upcoming(doc) ? ` от ${date(doc.start)} до ${date(doc.end)}` : ` до ${date(doc.end)}`, p.note ? h("span", { class: "note" }, ` · ${p.note}`) : null),
     ),
     btn,
   );

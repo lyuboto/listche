@@ -1,5 +1,5 @@
 // Offline support: app shell + data network-first, page images cache-first.
-const SHELL = "shell-v2";
+const SHELL = "shell-v3";
 const IMAGES = "images-v2";
 const FILES = ["./", "index.html", "app.js", "style.css", "manifest.webmanifest", "icon.svg"];
 
