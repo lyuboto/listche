@@ -6,6 +6,9 @@
 // blocks that look like an offer. OCR misreads (Latin look-alikes, a wrong letter) are corrected
 // against the words in this week's Lidl and Kaufland product names, which are real text.
 // Prices are not read: the big price is stylised and the small "Цена за" lines are not consistent.
+import fs from "node:fs/promises";
+import { createRequire } from "node:module";
+import path from "node:path";
 import Tesseract from "tesseract.js";
 import sharp from "sharp";
 import { growUp, QUANTITY } from "./pdf-products.js";
@@ -17,8 +20,23 @@ const height = (l) => l.box[3] - l.box[1];
 const isCaps = (s) => /\p{L}/u.test(s) && s === s.toUpperCase();
 const letters = (s) => (s.match(/\p{L}/gu) || []).length;
 
+// Language data comes from npm packages (installed with the project), not from a CDN during the run:
+// a dropped download used to crash the whole update. tesseract.js reads all languages from one folder.
+const LANGS = ["bul", "eng"];
+async function langFolder(cachePath) {
+  const dir = path.join(cachePath, "4.0.0_best_int");
+  await fs.mkdir(dir, { recursive: true });
+  const require = createRequire(import.meta.url);
+  for (const lang of LANGS) {
+    const src = path.join(path.dirname(require.resolve(`@tesseract.js-data/${lang}/package.json`)), "4.0.0_best_int", `${lang}.traineddata.gz`);
+    await fs.copyFile(src, path.join(dir, `${lang}.traineddata.gz`));
+  }
+  return dir;
+}
+
 export async function createOcr(cachePath) {
-  const worker = await Tesseract.createWorker(["bul", "eng"], 1, { cachePath });
+  const langPath = await langFolder(cachePath);
+  const worker = await Tesseract.createWorker(LANGS, 1, { cachePath, langPath });
   await worker.setParameters({ tessedit_pageseg_mode: "11" }); // sparse text: offers are scattered
   return worker;
 }
