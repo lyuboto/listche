@@ -7,6 +7,7 @@ name: Refresh leaflets
 on:
   schedule:
     - cron: "0 4 * * *" # 04:00 UTC = 06:00/07:00 in Sofia
+    - cron: "0 13 * * *" # again in the afternoon, for leaflet text published during the day
   push:
     branches: [main]
   workflow_dispatch:

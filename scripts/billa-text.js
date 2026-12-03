@@ -4,7 +4,8 @@
 // (billa-ocr.js) are matched to these offers by name, pack size and page order.
 import { get } from "./lib.js";
 
-const URL = "https://ssbbilla.site/catalog/sedmichna-broshura";
+// The current week's page, and the upcoming one (Billa sometimes publishes next week's text there early).
+const URLS = ["https://ssbbilla.site/catalog/sedmichna-broshura", "https://ssbbilla.site/catalog/predstoyashta-broshura"];
 const LABEL = /^(Супер цена|Само с Billa Card|Само с Billa App|Сега в Billa|Ново в Billa|Кешбек оферта|И още в Billa App с Billa Card) - /i;
 const MULTIPACK = /^Мултипак оферта(?: за \d+ бр\.| \d+ ?\+ ?\d+)?(?:, маркиран със синя звезда)?\s*/i;
 // Where the product name ends and extra details begin.
@@ -17,11 +18,18 @@ const euro = (s) => (s == null ? null : Number(String(s).replace(",", ".")));
 
 /** The week's offers, or null when the text version is missing or is for another week. */
 export async function billaTextOffers({ start, end }) {
-  const html = await get(URL);
-  const valid = html.match(/Валидност:[^<]*?(\d{2})\.(\d{2})\.[^<]*?(\d{2})\.(\d{2})\.(\d{4})/);
-  if (!valid) return null;
-  const [, d1, m1, d2, m2, y] = valid;
-  if (end !== `${y}-${m2}-${d2}` || (start && start.slice(5) !== `${m1}-${d1}`)) return null;
+  let html = null;
+  for (const url of URLS) {
+    const page = await get(url).catch(() => "");
+    const valid = page.match(/Валидност:[^<]*?(\d{2})\.(\d{2})\.[^<]*?(\d{2})\.(\d{2})\.(\d{4})/);
+    if (!valid) continue;
+    const [, d1, m1, d2, m2, y] = valid;
+    if (end === `${y}-${m2}-${d2}` && (!start || start.slice(5) === `${m1}-${d1}`)) {
+      html = page;
+      break;
+    }
+  }
+  if (!html) return null;
 
   const offers = [];
   for (const block of html.split('<div class="product">').slice(1)) {
