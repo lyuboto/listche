@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { CACHE, DATA, exists, get, pool, readJson, today, writeJson } from "./lib.js";
 import { createOcr, linesToProducts, ocrLines, vocabulary } from "./billa-ocr.js";
-import { applyOffers, billaTextOffers } from "./billa-text.js";
+import { applyBillaText } from "./billa-text.js";
 import { extractProducts } from "./pdf-products.js";
 import { STORES } from "./sources.js";
 
@@ -81,13 +81,20 @@ for (const [store, discover] of Object.entries(STORES)) {
       try {
         perPage = await ocrBrochure(b, dir, ext);
         console.log(`  ${perPage.reduce((n, p) => n + p.length, 0)} products read with OCR`);
-        // Exact names and prices from Billa's text version of the leaflet, when it is for this week.
+        // Exact names and prices from Billa's text version of the leaflet, when it is out.
+        let text = null;
         try {
-          const offers = await billaTextOffers(b);
-          if (offers) console.log(`  ${applyOffers(perPage, offers)} matched to ${offers.length} offers in the text version`);
-          else console.warn("  text version is missing or for another week: OCR names only");
+          text = await applyBillaText(b, perPage);
+          if (text) console.log(`  ${text.matched} matched to ${text.offers} offers in the text version (${text.url})`);
+          else console.warn("  no text version for this leaflet yet: OCR names only");
         } catch (err) {
           console.warn(`  text version failed: ${err.message}`);
+        }
+        // A catalogue without a text version would be names without prices and dates: leave it out.
+        if (b.catalogue && !text) {
+          for (const p of b.pages) livePages.add(p.key); // keep its OCR, so the next run is quick
+          console.log(`  ${b.title}: no matching text version, skipped`);
+          continue;
         }
       } catch (err) {
         console.warn(`  OCR failed: ${err.message}`);
@@ -97,7 +104,8 @@ for (const [store, discover] of Object.entries(STORES)) {
     for (const p of b.pages) livePages.add(p.key);
     b.pages = b.pages.map(({ url, ...p }, i) => ({ ...p, products: perPage[i] ?? null }));
     delete b.pdf;
-    delete b.imageType; // b.ocr stays: the app shows names as OCR guesses and saves a picture for other taps
+    delete b.imageType;
+    delete b.catalogue; // b.ocr stays: the app shows names as OCR guesses and saves a picture for other taps
     await writeJson(path.join(DATA, "b", `${b.id}.json`), b);
     keep.add(b.id);
     index.push({ id: b.id, store: b.store, title: b.title, start: b.start, end: b.end, cover: b.pages[0]?.img, pageCount: b.pages.length });

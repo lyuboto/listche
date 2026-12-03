@@ -2,10 +2,12 @@
 // publishes for blind and partially sighted readers (linked from billa.bg/promocii).
 // It lists every offer in leaflet order but not where it sits on the page, so the OCR tap areas
 // (billa-ocr.js) are matched to these offers by name, pack size and page order.
-import { get } from "./lib.js";
+import { get, today } from "./lib.js";
 
-// The current week's page, and the upcoming one (Billa sometimes publishes next week's text there early).
-const URLS = ["https://ssbbilla.site/catalog/sedmichna-broshura", "https://ssbbilla.site/catalog/predstoyashta-broshura"];
+const SITE = "https://ssbbilla.site";
+// Pages that list the others: the weekly leaflet, the upcoming one (sometimes next week's text is
+// there early) and, in a menu on these pages, the catalogues.
+const SEEDS = [`${SITE}/catalog/sedmichna-broshura`, `${SITE}/catalog/predstoyashta-broshura`];
 const LABEL = /^(Супер цена|Само с Billa Card|Само с Billa App|Сега в Billa|Ново в Billa|Кешбек оферта|И още в Billa App с Billa Card) - /i;
 const MULTIPACK = /^Мултипак оферта(?: за \d+ бр\.| \d+ ?\+ ?\d+)?(?:, маркиран със синя звезда)?\s*/i;
 // Where the product name ends and extra details begin.
@@ -16,29 +18,64 @@ const clean = (s) => s.replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(
 const capitalise = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const euro = (s) => (s == null ? null : Number(String(s).replace(",", ".")));
 
-/** The week's offers, or null when the text version is missing or is for another week. */
-export async function billaTextOffers({ start, end }) {
-  let html = null;
-  for (const url of URLS) {
-    const page = await get(url).catch(() => "");
-    const valid = page.match(/Валидност:[^<]*?(\d{2})\.(\d{2})\.[^<]*?(\d{2})\.(\d{2})\.(\d{4})/);
-    if (!valid) continue;
-    const [, d1, m1, d2, m2, y] = valid;
-    if (end === `${y}-${m2}-${d2}` && (!start || start.slice(5) === `${m1}-${d1}`)) {
-      html = page;
-      break;
+/** Every text page on the site that has offers: [{ url, start, end, offers }]. Fetched once per run. */
+let pagesPromise = null;
+export function billaTextPages() {
+  pagesPromise ??= (async () => {
+    const urls = new Set(SEEDS);
+    const htmls = new Map();
+    for (const url of SEEDS) {
+      const html = await get(url).catch(() => "");
+      htmls.set(url, html);
+      for (const m of html.matchAll(/href="(https:\/\/ssbbilla\.site\/catalog\/[a-z0-9-]+)"/gi)) urls.add(m[1]);
     }
-  }
-  if (!html) return null;
+    const pages = [];
+    for (const url of urls) {
+      const html = htmls.has(url) ? htmls.get(url) : await get(url).catch(() => "");
+      const valid = html.match(/Валидност:[^<]*?(\d{2})\.(\d{2})\.[^<]*?(\d{2})\.(\d{2})\.(\d{4})/);
+      const offers = [];
+      for (const block of html.split('<div class="product">').slice(1)) {
+        const text = clean(block.match(/class="actualProduct"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "");
+        const prices = [...block.matchAll(/class="price">([^<]*)</g)].map((m) => clean(m[1]));
+        const offer = parseOffer(text, prices);
+        if (offer) offers.push(offer);
+      }
+      if (!valid || !offers.length) continue;
+      const [, d1, m1, d2, m2, y] = valid;
+      const y1 = Number(m1) > Number(m2) ? Number(y) - 1 : Number(y);
+      pages.push({ url, start: `${y1}-${m1}-${d1}`, end: `${y}-${m2}-${d2}`, offers });
+    }
+    return pages;
+  })();
+  return pagesPromise;
+}
 
-  const offers = [];
-  for (const block of html.split('<div class="product">').slice(1)) {
-    const text = clean(block.match(/class="actualProduct"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "");
-    const prices = [...block.matchAll(/class="price">([^<]*)</g)].map((m) => clean(m[1]));
-    const offer = parseOffer(text, prices);
-    if (offer) offers.push(offer);
+/**
+ * Fills in exact names and prices from the text version that belongs to this leaflet.
+ * A weekly leaflet is matched by its dates. A catalogue has no dates on billa.bg, so every text page
+ * is tried and the one that matches most of its products wins; its dates become the catalogue's.
+ * Returns { matched, offers, url } or null when no text version fits.
+ */
+export async function applyBillaText(b, perPage) {
+  const pages = await billaTextPages();
+  const total = perPage.reduce((n, p) => n + (p?.length || 0), 0);
+  if (!b.catalogue) {
+    const page = pages.find((p) => p.end === b.end && (!b.start || p.start === b.start));
+    return page ? { matched: applyOffers(perPage, page.offers), offers: page.offers.length, url: page.url } : null;
   }
-  return offers;
+  let best = null;
+  for (const page of pages) {
+    if (page.end < today()) continue;
+    const trial = structuredClone(perPage);
+    const matched = applyOffers(trial, page.offers);
+    if (!best || matched > best.matched) best = { page, matched, trial };
+  }
+  // A weekly text page shares a few products with any catalogue; the real one matches most of them.
+  if (!best || best.matched < Math.max(20, total * 0.4)) return null;
+  perPage.splice(0, perPage.length, ...best.trial);
+  b.start = best.page.start;
+  b.end = best.page.end;
+  return { matched: best.matched, offers: best.page.offers.length, url: best.page.url };
 }
 
 function parseOffer(text, prices) {

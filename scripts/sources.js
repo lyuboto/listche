@@ -66,12 +66,19 @@ export async function billa() {
   // The current leaflet and, from about Monday, next week's one (on a page of its own).
   const pages = ["https://www.billa.bg/promocii/sedmichna-broshura", "https://www.billa.bg/billa-predstoyascha-broshura"];
   const html = (await Promise.all(pages.map((u, i) => get(u).catch((err) => (i ? "" : Promise.reject(err)))))).join("\n");
-  // Only the leaflets, not the terms & conditions documents that are also hosted on Publitas.
-  const slugs = [...new Set([...html.matchAll(/view\.publitas\.com\/billa-bulgaria\/([a-z0-9_-]+)/gi)].map((m) => m[1]))].filter(
-    (s) => /leaflet|broshur/i.test(s) && !/terms|rules|_tc|docx/i.test(s),
-  );
+  const weekly = slugsIn(html).filter((s) => /weekly|leaflet|broshur/i.test(s));
+
+  // Catalogues (e.g. Christmas) each have a page of their own, linked from Промоции.
+  const catalogues = [];
+  const promo = await get("https://www.billa.bg/promocii").catch(() => "");
+  for (const href of new Set([...promo.matchAll(/href="(\/katalog-[a-z0-9-]+)"/g)].map((m) => m[1]))) {
+    const page = await get(`https://www.billa.bg${href}`).catch(() => "");
+    const title = page.match(/<title>([^<|]*)/)?.[1]?.replace(/&quot;/g, '"').trim();
+    for (const slug of slugsIn(page)) if (!weekly.includes(slug)) catalogues.push({ slug, title });
+  }
+
   const out = [];
-  for (const slug of slugs) {
+  for (const { slug, title } of [...weekly.map((slug) => ({ slug })), ...catalogues]) {
     try {
       const base = `https://view.publitas.com/billa-bulgaria/${slug}`;
       const [meta, spreads] = await Promise.all([get(`${base}/data.json`, { as: "json" }), get(`${base}/spreads.json`, { as: "json" })]);
@@ -79,7 +86,8 @@ export async function billa() {
         .flatMap((sp) => sp.pages)
         .map((p) => ({ n: p.number, key: `billa-${p.id}`, url: `https://view.publitas.com${p.images.at1600 || p.images.at1200}` }))
         .sort((a, b) => a.n - b.n);
-      // Slugs look like ..._26-11-02-12-2026_... (dd-mm-dd-mm-yyyy)
+      // Weekly slugs look like ..._26-11-02-12-2026_... (dd-mm-dd-mm-yyyy). Catalogues have no dates:
+      // they come from the matching text version (billa-text.js).
       const m = slug.match(/(\d{2})-(\d{2})-(\d{2})-(\d{2})-(\d{4})/);
       let start = null;
       let end = null;
@@ -92,9 +100,10 @@ export async function billa() {
       out.push({
         id: `billa-${meta.id}`,
         store: "billa",
-        title: start ? `Седмична брошура` : meta.sourceDocumentTitle || slug,
+        title: title || (start ? "Седмична брошура" : meta.sourceDocumentTitle || slug),
         start,
         end,
+        catalogue: Boolean(title),
         imageType: "jpg",
         ocr: true, // the PDF is only pictures: names are read with OCR
         pages,
@@ -104,6 +113,12 @@ export async function billa() {
     }
   }
   return out;
+}
+
+// Leaflets hosted on Publitas, without the terms & conditions documents that are hosted there too.
+function slugsIn(html) {
+  const slugs = [...html.matchAll(/view\.publitas\.com(?:\/|\\u002F)billa-bulgaria(?:\/|\\u002F)([a-z0-9_-]+)/gi)].map((m) => m[1]);
+  return [...new Set(slugs)].filter((s) => !/terms|rules|(^|[-_])tc([-_]|$)|docx|privacy|giveaway/i.test(s));
 }
 
 export const STORES = { lidl, kaufland, billa };
