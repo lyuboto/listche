@@ -73,7 +73,10 @@ export async function billa() {
   const promo = await get("https://www.billa.bg/promocii").catch(() => "");
   for (const href of new Set([...promo.matchAll(/href="(\/katalog-[a-z0-9-]+)"/g)].map((m) => m[1]))) {
     const page = await get(`https://www.billa.bg${href}`).catch(() => "");
-    const title = page.match(/<title>([^<|]*)/)?.[1]?.replace(/&quot;/g, '"').trim();
+    // The name ("Каталог "Светли и уютни празници"") is in the page title or headline; the page
+    // title is not always set (it was "Billa BG" on GitHub's runners), so look for the word.
+    const name = page.replace(/&quot;/g, '"').match(/[КK]аталог\s*"([^"<]{3,80})"/)?.[1];
+    const title = name ? `Каталог „${name.trim()}“` : "Каталог";
     for (const slug of slugsIn(page)) if (!weekly.includes(slug)) catalogues.push({ slug, title });
   }
 
