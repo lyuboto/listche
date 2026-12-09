@@ -24,6 +24,36 @@ npm start        # http://localhost:5173 (+ LAN URL for your phone)
   `scripts/words.js`) and no price. A tap that misses every offer saves a picture of that spot.
   OCR takes ~3 minutes for 50 pages and is cached per page in `cache/ocr/`.
 
+## MCP server (for Claude, ChatGPT and other AI assistants)
+
+`mcp/` lets an AI assistant browse the leaflets: search offers, compare a product across stores,
+find the biggest discounts and work out where a shopping list is cheapest. It is read-only and
+reads the data published on GitHub Pages (refreshed every 15 minutes), so it needs no
+`npm run update`. Set `LISTCHE_DATA=./public/data` to use local data instead.
+
+| Tool | What it does |
+| --- | --- |
+| `list_brochures` | Current and upcoming leaflets, dates, offer counts, app links |
+| `search_offers` | Search by name/brand/type; filter by store, price, discount; sort by relevance, price, price per kg/l, discount |
+| `get_offer` | One offer, with its picture cut from the leaflet page |
+| `compare_prices` | A product across Lidl, Kaufland and Billa, with price per kg/l |
+| `top_deals` | Biggest discounts (percent or euros saved), optionally for a kind of product |
+| `plan_basket` | A shopping list → cheapest split across stores and the total in each single store |
+| `get_brochure_page` | Offers on a leaflet page, optionally with the page picture |
+
+Prompts: `weekly_menu_from_deals`, `cheapest_basket`.
+
+**Local (stdio)** – Claude Code: `claude mcp add listche -- node /path/to/listche/mcp/stdio.js`.
+Claude Desktop / Cursor (`mcpServers` in their config):
+
+```json
+{ "listche": { "command": "node", "args": ["/path/to/listche/mcp/stdio.js"] } }
+```
+
+**Remote (Streamable HTTP)** – `npm run mcp:http` serves `POST /mcp` on `$PORT` (default 8787),
+stateless, no login. Host it on any Node service (Render, Fly.io, a VPS…) and add
+`https://<host>/mcp` as a custom connector in claude.ai or ChatGPT. GitHub Pages cannot run it.
+
 ## Hosting (GitHub Pages)
 
 `.github/workflows/refresh.yml` runs `npm run update` and publishes `public/` to GitHub Pages
@@ -44,4 +74,5 @@ warning first, and one click on **Enable workflow** in the Actions tab restarts 
 - `scripts/pdf-products.js` – product detection from the PDF text layer
 - `scripts/billa-ocr.js`, `scripts/words.js` – where Billa's offers are on each page (OCR)
 - `scripts/billa-text.js` – exact Billa names and prices from the text version of the leaflet
+- `mcp/` – MCP server: `catalog.js` (data, search, unit prices), `server.js` (tools), `stdio.js` / `http.js` (transports)
 - `public/` – the mobile web app (no build step); the list is stored on the device (localStorage)

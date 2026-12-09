@@ -4,16 +4,20 @@
   "type": "module",
   "scripts": {
     "update": "node scripts/fetch.js",
-    "start": "node scripts/serve.js"
+    "start": "node scripts/serve.js",
+    "mcp": "node mcp/stdio.js",
+    "mcp:http": "node mcp/http.js"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@tesseract.js-data/bul": "^1.0.0",
     "@tesseract.js-data/eng": "^1.0.0",
     "pdfjs-dist": "^4.10.38",
     "sharp": "^0.33.5",
-    "tesseract.js": "^5.1.1"
+    "tesseract.js": "^5.1.1",
+    "zod": "^3.25.76"
   }
 }
