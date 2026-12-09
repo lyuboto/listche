@@ -1,5 +1,7 @@
 # Fetches the current leaflets and publishes the app to GitHub Pages:
-# every morning, on every push to main, and on demand from the Actions tab.
+# twice a day, on every push to main, and on demand from the Actions tab.
+# A push only republishes the app with the leaflets from the last refresh (saved in the Actions
+# cache), unless it changes scripts/ or no saved leaflets exist; then it downloads them too.
 # If a store fails to load, the update exits with an error and nothing is published,
 # so the site keeps its last good version.
 name: Refresh leaflets
@@ -26,20 +28,47 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      # Does this push change how leaflets are read? Then its data must be rebuilt.
+      - id: changes
+        if: github.event_name == 'push'
+        run: |
+          git fetch --quiet --depth=1 origin "${{ github.event.before }}" 2>/dev/null || { echo "scripts=true" >> "$GITHUB_OUTPUT"; exit 0; }
+          if git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" | grep -qE '^(scripts/|package-lock\.json$)'; then
+            echo "scripts=true" >> "$GITHUB_OUTPUT"
+          fi
+      # Other pushes reuse the leaflets of the last refresh.
+      - id: data
+        if: github.event_name == 'push' && steps.changes.outputs.scripts != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: public/data
+          key: data-${{ github.run_id }}
+          restore-keys: data-
+      - if: steps.data.outputs.cache-matched-key != ''
+        run: echo "Reusing leaflets from ${{ steps.data.outputs.cache-matched-key }}"
+      - if: steps.data.outputs.cache-matched-key == ''
+        uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
+      - if: steps.data.outputs.cache-matched-key == ''
+        run: npm ci
       # Billa OCR takes a few minutes; its results are cached per page (leaflets change weekly).
-      - uses: actions/cache@v4
+      - if: steps.data.outputs.cache-matched-key == ''
+        uses: actions/cache@v4
         with:
           path: |
             cache/ocr
             cache/tessdata
           key: ocr-${{ github.run_id }}
           restore-keys: ocr-
-      - run: npm run update
+      - if: steps.data.outputs.cache-matched-key == ''
+        run: npm run update
+      - if: steps.data.outputs.cache-matched-key == ''
+        uses: actions/cache/save@v4
+        with:
+          path: public/data
+          key: data-${{ github.run_id }}
       - run: du -sh public/data
       - uses: actions/upload-pages-artifact@v3
         with:
