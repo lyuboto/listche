@@ -1,0 +1,47 @@
+rules_version = '2';
+
+// Shared shopping lists (public/sync.js). Paste into Firebase console > Firestore > Rules > Publish.
+// Knowing a list's random 22-character id is what gives access to it: lists can be opened by id
+// but never listed or searched, and every item is checked for shape and size.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function validId(id) {
+      return id.matches('^[A-Za-z0-9_-]{22}$');
+    }
+    function optString(d, k, max) {
+      return !(k in d) || d[k] == null || (d[k] is string && d[k].size() <= max);
+    }
+    function optNumber(d, k) {
+      return !(k in d) || d[k] == null || d[k] is number;
+    }
+    function validItem(d) {
+      return d.keys().hasOnly(['uid', 'name', 'brand', 'quantity', 'price', 'oldPrice', 'discount', 'note',
+                               'store', 'brochure', 'page', 'until', 'box', 'unnamed', 'qty', 'done', 'added', 'updatedAt'])
+        && d.uid is string && d.uid.size() <= 300
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 200
+        && d.store is string && d.store.size() <= 20
+        && d.qty is int && d.qty >= 1 && d.qty <= 999
+        && d.done is bool
+        && d.added is number
+        && d.updatedAt == request.time
+        && optString(d, 'brand', 200) && optString(d, 'quantity', 100) && optString(d, 'discount', 50)
+        && optString(d, 'note', 200) && optString(d, 'brochure', 120) && optString(d, 'until', 10)
+        && optNumber(d, 'price') && optNumber(d, 'oldPrice') && optNumber(d, 'page')
+        && (!('box' in d) || (d.box is list && d.box.size() == 4))
+        && (!('unnamed' in d) || d.unnamed is bool);
+    }
+
+    match /lists/{listId} {
+      allow get: if validId(listId);
+      allow create: if validId(listId)
+        && request.resource.data.keys().hasOnly(['created'])
+        && request.resource.data.created == request.time;
+
+      match /items/{itemId} {
+        allow read: if validId(listId); // one known list's items; no collection-group rule, so no cross-list queries
+        allow create, update: if validId(listId) && itemId.size() <= 400 && validItem(request.resource.data);
+        allow delete: if validId(listId);
+      }
+    }
+  }
+}

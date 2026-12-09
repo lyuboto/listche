@@ -24,6 +24,28 @@ npm start        # http://localhost:5173 (+ LAN URL for your phone)
   `scripts/words.js`) and no price. A tap that misses every offer saves a picture of that spot.
   OCR takes ~3 minutes for 50 pages and is cached per page in `cache/ocr/`.
 
+## Shared lists
+
+The share button on the list screen makes the list shared: everyone who opens its link sees and
+changes the same list, live. It uses Firebase Firestore on the free Spark plan (no card, so no
+bill: at worst syncing pauses until the daily quota resets). `public/sync.js` stores each item as
+its own document and sends quantity changes as increments, so two people editing at once don't
+overwrite each other; phones keep working offline and catch up later. Item pictures stay on each
+phone and are cut again from the leaflet page. Lists that aren't shared never load Firebase.
+
+Access is "anyone with the link", like a Google Docs link: the list id is 128 random bits, and
+`firestore.rules` lets a list be opened by id but never listed, and checks every item's shape and
+size. The web config in `sync.js` is public by design.
+
+Setup (once): paste `firestore.rules` into Firebase console → Firestore Database → **Rules** tab
+(next to Data) → Publish. (`firebase deploy --only firestore:rules` failed for this project with
+"HTTP 400, invalid argument" on CLI 11 and 14, while the Rules REST API accepted the same file.)
+The browser API key is restricted to the site and localhost in Google Cloud console → APIs &
+Services → Credentials; add any new address the app is served from there.
+
+Local test without touching the real database: `firebase emulators:start --only firestore`, then
+open `http://127.0.0.1:5173/?emulator`.
+
 ## MCP server (for Claude, ChatGPT and other AI assistants)
 
 `mcp/` lets an AI assistant browse the leaflets: search offers, compare a product across stores,
@@ -76,3 +98,4 @@ warning first, and one click on **Enable workflow** in the Actions tab restarts 
 - `scripts/billa-text.js` – exact Billa names and prices from the text version of the leaflet
 - `mcp/` – MCP server: `catalog.js` (data, search, unit prices), `server.js` (tools), `stdio.js` / `http.js` (transports)
 - `public/` – the mobile web app (no build step); the list is stored on the device (localStorage)
+  and, once shared, in Firestore (`public/sync.js`, rules in `firestore.rules`)

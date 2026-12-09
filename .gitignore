@@ -4,3 +4,5 @@ cache/
 .vercel/
 .claude/settings.local.json
 .DS_Store
+firebase-debug.log
+firestore-debug.log

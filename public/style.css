@@ -213,3 +213,15 @@ a { color: inherit; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
 .toast .msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .toast button { flex: none; border: 0; background: transparent; color: #8fe0b5; font-weight: 700; padding: 6px 8px; cursor: pointer; }
+
+/* ---------- shared list ---------- */
+.share-panel { margin: 12px 12px 0; padding: 12px 14px 0; border-radius: 14px; background: var(--accent-soft); font-size: 14px; }
+.share-panel p { margin: 0 0 8px; }
+.share-panel .muted { color: var(--muted); }
+.share-panel .actions { padding: 4px 0 12px; }
+.share-panel a.btn { text-decoration: none; display: inline-block; }
+.share-link {
+  width: 100%; font: inherit; font-size: 13px; padding: 8px 10px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--text);
+}
+.btn:disabled { opacity: .6; cursor: default; }

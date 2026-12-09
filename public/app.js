@@ -1,7 +1,10 @@
 // Brochures: browse supermarket leaflets, tap a product to add it to the shopping list.
+import { follow, createList, newListId, isListId, FIELDS } from "./sync.js";
+
 const STORES = { lidl: "Lidl", kaufland: "Kaufland", billa: "Billa" };
 const LIST_KEY = "brochure.list.v1";
 const PREFS_KEY = "brochure.prefs.v1";
+const SHARED_KEY = "brochure.shared.v1"; // { id } of the shared list this phone follows
 
 const $view = document.getElementById("view");
 const $top = document.getElementById("topbar");
@@ -51,10 +54,16 @@ function save(key, value) {
   }
 }
 let list = load(LIST_KEY, []);
+// Items saved before `box` was stored: it is the end of their uid.
+for (const i of list) {
+  const m = !i.box && /^.+\|\d+\|(-?[\d.]+(?:,-?[\d.]+){3})$/.exec(i.uid);
+  if (m) i.box = m[1].split(",").map(Number);
+}
 const prefs = load(PREFS_KEY, { store: "all", showHot: false });
 const saveList = () => {
   save(LIST_KEY, list);
   updateBadge();
+  sync?.push(list);
 };
 function updateBadge() {
   const open = list.filter((i) => !i.done).length;
@@ -120,6 +129,7 @@ function route() {
   $toast.classList.remove("show");
   if (parts[0] === "b" && parts[1]) return renderViewer(parts[1], Number(parts[2]) || null);
   if (parts[0] === "list") return renderList();
+  if (parts[0] === "s") return renderJoin(parts[1]);
   return renderHome();
 }
 window.addEventListener("hashchange", route);
@@ -397,6 +407,7 @@ function addCrop(doc, page, img, x, y) {
     brochure: doc.id,
     page: page.n,
     until: doc.end,
+    box,
     thumb: cropThumb(img, box, 320),
     qty: 1,
     done: false,
@@ -481,6 +492,7 @@ function addFromPage(doc, page, p, img, btn) {
     brochure: doc.id,
     page: page.n,
     until: doc.end,
+    box: p.box,
     thumb: cropThumb(img, p.box),
     qty: 1,
     done: false,
@@ -503,9 +515,19 @@ function addFromPage(doc, page, p, img, btn) {
 // ---------- shopping list ----------
 function renderList() {
   $top.replaceChildren(
-    h("h1", {}, "Списък за пазаруване"),
-    h("button", { class: "icon-btn", "aria-label": "Сподели", title: "Сподели", onclick: shareList }, svg(ICON.share)),
+    h("h1", {}, "Списък за пазаруване", shared ? h("small", {}, "Споделен · промените се виждат от всички") : null),
+    h("button", {
+      class: "icon-btn",
+      "aria-label": "Сподели",
+      title: "Сподели",
+      "aria-pressed": String(sharePanel),
+      onclick: () => {
+        sharePanel = !sharePanel;
+        renderList();
+      },
+    }, svg(ICON.share)),
   );
+  const panel = sharePanel ? sharePanelEl() : null;
   const open = list.filter((i) => !i.done);
   // Prices of offers whose leaflet has ended no longer apply, so they stay out of the total.
   const current = open.filter((i) => !expired(i));
@@ -529,6 +551,7 @@ function renderList() {
 
   if (!list.length) {
     $view.replaceChildren(
+      panel ?? "",
       form,
       h("div", { class: "empty" }, "Списъкът е празен.", h("br"), "Отвори брошура и докосни продукт, за да го добавиш."),
     );
@@ -577,7 +600,7 @@ function renderList() {
       }, "Изчисти купените"),
   );
 
-  $view.replaceChildren(form, head, ...groups, actions);
+  $view.replaceChildren(panel ?? "", form, head, ...groups, actions);
 }
 
 function itemRow(item) {
@@ -587,6 +610,7 @@ function itemRow(item) {
   if (item.unnamed) nameEl.classList.add("unnamed");
   const old = !manual && expired(item);
   const thumb = item.thumb ? h("img", { class: "thumb", src: item.thumb, alt: "" }) : h("div", { class: "thumb" });
+  if (!item.thumb && item.box && item.brochure && !manual && !old) fillThumb(item, thumb);
   const row = h("div", { class: `item${item.done ? " done" : ""}${manual ? " manual" : ""}${item.unnamed ? " photo" : ""}${old ? " expired" : ""}` },
     h("button", {
       class: "check",
@@ -673,9 +697,139 @@ function rename(item, el) {
   input.focus();
 }
 
-async function shareList() {
+// Pictures of items added on another phone: cut again from the leaflet page.
+const thumbJobs = new Map();
+function fillThumb(item, el) {
+  if (!thumbJobs.has(item.uid)) {
+    thumbJobs.set(item.uid, (async () => {
+      const doc = await getBrochure(item.brochure);
+      const page = doc.pages.find((pg) => pg.n === item.page);
+      if (!page) return null;
+      const img = new Image();
+      img.src = page.img;
+      await img.decode();
+      return cropThumb(img, item.box, item.unnamed ? 320 : 200);
+    })().catch(() => null));
+  }
+  thumbJobs.get(item.uid).then((src) => {
+    if (!src) return;
+    item.thumb = src;
+    save(LIST_KEY, list);
+    el.replaceWith(h("img", { class: "thumb", src, alt: "" }));
+  });
+}
+
+// ---------- shared list ----------
+let shared = load(SHARED_KEY, null);
+let sync = null;
+let sharePanel = false;
+let creating = false;
+let staleList = false;
+let lastSyncWarning = 0;
+
+function startSync(id, known) {
+  sync = follow(id, { known, onItems: applyRemote, onError: syncError });
+  sync.push(list); // uploads whatever `known` doesn't have
+}
+
+// Another phone (or our own queued change) changed the list. Items keep their objects, so open
+// undo toasts still act on the right item, and keep their local pictures.
+function applyRemote(items) {
+  const mine = new Map(list.map((i) => [i.uid, i]));
+  list = items.map((remote) => {
+    const item = mine.get(remote.uid);
+    if (!item) return remote;
+    for (const k of FIELDS) {
+      if (k in remote) item[k] = remote[k];
+      else delete item[k];
+    }
+    return item;
+  });
+  save(LIST_KEY, list);
+  updateBadge();
+  refreshList();
+}
+
+const onList = () => location.hash.startsWith("#/list");
+const typing = () => document.activeElement?.tagName === "INPUT" && $view.contains(document.activeElement);
+function refreshList() {
+  if (!onList()) return;
+  if (typing()) staleList = true; // don't wipe what is being typed; redraw when it loses focus
+  else renderList();
+}
+$view.addEventListener("focusout", () =>
+  setTimeout(() => {
+    if (staleList && onList() && !typing()) {
+      staleList = false;
+      renderList();
+    }
+  }),
+);
+
+function syncError(err) {
+  console.warn("Shared list:", err);
+  if (Date.now() - lastSyncWarning < 30000) return;
+  lastSyncWarning = Date.now();
+  toast(err?.code === "permission-denied" ? "Споделеният списък не прие промяната" : "Няма връзка със споделения списък – ще опитам пак");
+}
+
+const listLink = (id) => `${location.origin}${location.pathname}#/s/${id}`;
+
+async function startSharing() {
+  if (creating) return;
+  creating = true;
+  renderList();
+  const id = newListId();
+  try {
+    await createList(id, list);
+  } catch (err) {
+    console.warn("Share:", err);
+    creating = false;
+    renderList();
+    toast("Не успях да споделя списъка. Провери връзката.");
+    return;
+  }
+  creating = false;
+  shared = { id };
+  save(SHARED_KEY, shared);
+  startSync(id, list);
+  renderList();
+  toast("Списъкът е споделен – изпрати връзката");
+}
+
+function stopSharing() {
+  sync?.stop();
+  sync = null;
+  shared = null;
+  save(SHARED_KEY, null);
+  sharePanel = false;
+  renderList();
+  toast("Списъкът вече е само на този телефон");
+}
+
+function sharePanelEl() {
+  if (shared) {
+    return h("div", { class: "share-panel" },
+      h("p", {}, h("b", {}, "Споделен списък. "), "Всеки с връзката вижда и променя същия списък."),
+      h("input", { class: "share-link", readonly: true, value: listLink(shared.id), "aria-label": "Връзка към списъка", onfocus: (e) => e.target.select() }),
+      h("div", { class: "actions" },
+        h("button", { class: "btn", onclick: sendLink }, "Изпрати връзката"),
+        h("button", { class: "btn ghost", onclick: sendText }, "Като текст"),
+        h("button", { class: "btn ghost", onclick: stopSharing }, "Спри на този телефон"),
+      ),
+    );
+  }
+  return h("div", { class: "share-panel" },
+    h("p", {}, "Пазарувайте заедно: всеки с връзката вижда и променя същия списък, а промените идват веднага."),
+    h("div", { class: "actions" },
+      h("button", { class: "btn", disabled: creating, onclick: startSharing }, creating ? "Споделям…" : "Сподели списъка"),
+      h("button", { class: "btn ghost", onclick: sendText }, "Изпрати като текст"),
+    ),
+  );
+}
+
+function listText() {
   const open = list.filter((i) => !i.done);
-  if (!open.length) return toast("Няма продукти за споделяне");
   const lines = [];
   for (const store of [...Object.keys(STORES), "other"]) {
     const items = open.filter((i) => i.store === store);
@@ -684,19 +838,66 @@ async function shareList() {
     for (const i of items) lines.push(`• ${i.qty > 1 ? `${i.qty}× ` : ""}${i.name}${i.price != null ? ` – ${eur(i.price)}` : ""}`);
     lines.push("");
   }
-  const text = lines.join("\n").trim();
+  return lines.join("\n").trim();
+}
+
+async function sendText() {
+  const text = listText();
+  if (!text) return toast("Няма продукти за споделяне");
+  await shareOrCopy({ title: "Списък за пазаруване", text }, "Списъкът е копиран");
+}
+
+async function sendLink() {
+  await shareOrCopy({ title: "Списък за пазаруване", text: "Нашият списък за пазаруване в Листче", url: listLink(shared.id) }, "Връзката е копирана");
+}
+
+async function shareOrCopy(data, copied) {
   try {
-    if (navigator.share) await navigator.share({ title: "Списък за пазаруване", text });
-    else {
-      await navigator.clipboard.writeText(text);
-      toast("Списъкът е копиран");
-    }
-  } catch {
-    /* user cancelled */
+    if (navigator.share) return await navigator.share(data);
+    await navigator.clipboard.writeText([data.text, data.url].filter(Boolean).join("\n"));
+    toast(copied);
+  } catch (err) {
+    if (err?.name !== "AbortError") toast("Копирай го ръчно"); // e.g. no clipboard over plain http
   }
 }
 
+function renderJoin(id) {
+  $top.replaceChildren(h("h1", {}, "Споделен списък"));
+  if (!isListId(id)) {
+    $view.replaceChildren(h("div", { class: "empty" }, "Връзката не е пълна или е грешна."));
+    return;
+  }
+  if (shared?.id === id) return location.replace("#/list");
+  const note = shared
+    ? "Този телефон ще спре да следи другия споделен списък. Той остава за останалите."
+    : list.length
+      ? `${list.length} ${list.length === 1 ? "продукт" : "продукта"} от твоя списък ще бъдат добавени в него.`
+      : null;
+  $view.replaceChildren(
+    h("div", { class: "share-panel" },
+      h("p", {}, "Някой сподели с теб списък за пазаруване. Всеки с връзката вижда и променя същия списък."),
+      note && h("p", { class: "muted" }, note),
+      h("div", { class: "actions" },
+        h("button", { class: "btn", onclick: () => join(id) }, "Присъедини се"),
+        h("a", { class: "btn ghost", href: "#/list" }, "Не сега"),
+      ),
+    ),
+  );
+}
+
+function join(id) {
+  if (shared) list = []; // switching lists: the old one stays on the server for the others
+  sync?.stop();
+  shared = { id };
+  save(SHARED_KEY, shared);
+  save(LIST_KEY, list);
+  updateBadge();
+  startSync(id, []); // [] = upload this phone's own items into the shared list
+  location.replace("#/list");
+}
+
 // ---------- boot ----------
+if (shared?.id) startSync(shared.id, list);
 updateBadge();
 route();
 if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
