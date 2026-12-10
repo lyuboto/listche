@@ -237,19 +237,47 @@ async function allOffers() {
     const docs = await Promise.all((await getIndex()).map((b) => getBrochure(b.id).catch(() => null)));
     offersCache = docs.filter(Boolean).flatMap((doc) =>
       doc.pages.flatMap((page) =>
-        (page.products || []).map((p) => ({ doc, page, p, text: [p.brand, p.name, p.quantity].filter(Boolean).join(" ").toLowerCase() })),
+        (page.products || []).map((p) => {
+          const text = [p.brand, p.name, p.quantity].filter(Boolean).join(" ").toLowerCase();
+          return { doc, page, p, text, fold: fold(text) };
+        }),
       ),
     );
   }
   return offersCache;
 }
 
-// Every word must appear; longer words lose their last letter so endings don't matter
-// ("домати" finds "домат", "ябълки" finds "ябълка"). Cheapest first, offers without a price last.
+// Brands are printed in Latin in one leaflet and in Cyrillic in another ("Activia", "Активиа",
+// "Активия"), so text is also compared in one script-neutral Latin spelling: Cyrillic is
+// transliterated, and letters that the two spellings swap are made the same (c/k, y/i/j, w/v,
+// doubled letters). All three examples become "aktivia".
+const CYR2LAT = { а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ж: "zh", з: "z", и: "i", й: "i", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "h", ц: "ts", ч: "ch", ш: "sh", щ: "sht", ъ: "a", ь: "i", ю: "iu", я: "ia", ё: "io", ѝ: "i" };
+function fold(text) {
+  return text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "") // é → e, й → и (both become "i" below anyway)
+    .replace(/[а-яё]/g, (c) => CYR2LAT[c] ?? c)
+    .replace(/ph/g, "f")
+    .replace(/t?zz|tz/g, "ts") // Lavazza → Лаваца, pizza → пица
+    .replace(/sch/g, "sh")
+    .replace(/ck/g, "k")
+    .replace(/c(?!h)/g, "k")
+    .replace(/q/g, "k")
+    .replace(/x/g, "ks")
+    .replace(/w/g, "v")
+    .replace(/[yj]/g, "i")
+    .replace(/([a-z])\1+/g, "$1");
+}
+
+// Every word must appear, as written or in the folded spelling; longer words lose their last
+// letter so endings don't matter ("домати" finds "домат", "ябълки" finds "ябълка").
+// Cheapest first, offers without a price last.
 async function searchOffers(query) {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean).map((w) => (w.length >= 5 ? w.slice(0, -1) : w));
+  const stem = (w) => (w.length >= 5 ? w.slice(0, -1) : w);
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean).map((w) => [stem(w), stem(fold(w))]);
   return (await allOffers())
-    .filter((o) => words.every((w) => o.text.includes(w)))
+    .filter((o) => words.every(([w, f]) => o.text.includes(w) || o.fold.includes(f)))
     .sort((a, b) => (a.p.price ?? Infinity) - (b.p.price ?? Infinity));
 }
 
