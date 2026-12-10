@@ -1,10 +1,10 @@
 // Brochures: browse supermarket leaflets, tap a product to add it to the shopping list.
-import { follow, createList, newListId, isListId, FIELDS } from "./sync.js";
+import { follow, followFavorites, favKey, createList, newListId, isListId, FIELDS } from "./sync.js";
 
 const STORES = { lidl: "Lidl", kaufland: "Kaufland", billa: "Billa" };
 const LIST_KEY = "brochure.list.v1";
 const PREFS_KEY = "brochure.prefs.v1";
-const SHARED_KEY = "brochure.shared.v1"; // { id } of the shared list this phone follows
+const SHARED_KEY = "brochure.shared.v1"; // { id, favs } of the shared list this phone follows; favs: its favorites are synced too
 const FAV_KEY = "brochure.favorites.v1"; // search phrases the user watches, e.g. "кафе lavazza"
 
 const $view = document.getElementById("view");
@@ -65,19 +65,23 @@ const prefs = load(PREFS_KEY, { store: "all", showHot: false });
 
 // Favorites are search phrases, not single offers: leaflets change every week, so "сирене"
 // or "кафе lavazza" keeps finding the product in whichever store has it next.
+// A shared list shares its favorites too.
 let favorites = load(FAV_KEY, []);
-const favKey = (q) => q.trim().toLowerCase().replace(/\s+/g, " ");
 const isFavorite = (q) => favorites.some((f) => favKey(f) === favKey(q));
+const saveFavorites = () => {
+  save(FAV_KEY, favorites);
+  favSync?.push(favorites);
+};
 function addFavorite(q) {
-  q = q.trim().replace(/\s+/g, " ");
+  q = q.trim().replace(/\s+/g, " ").slice(0, 100);
   if (q.length < 2 || isFavorite(q)) return false;
   favorites.push(q);
-  save(FAV_KEY, favorites);
+  saveFavorites();
   return true;
 }
 function removeFavorite(q) {
   favorites = favorites.filter((f) => favKey(f) !== favKey(q));
-  save(FAV_KEY, favorites);
+  saveFavorites();
 }
 const saveList = () => {
   save(LIST_KEY, list);
@@ -876,14 +880,31 @@ function fillThumb(item, el) {
 // ---------- shared list ----------
 let shared = load(SHARED_KEY, null);
 let sync = null;
+let favSync = null;
 let sharePanel = false;
 let creating = false;
-let staleList = false;
+let staleView = false;
 let lastSyncWarning = 0;
 
-function startSync(id, known) {
+function startSync(id, known, knownFavorites) {
   sync = follow(id, { known, onItems: applyRemote, onError: syncError });
   sync.push(list); // uploads whatever `known` doesn't have
+  favSync = followFavorites(id, { known: knownFavorites, onFavorites: applyRemoteFavorites, onError: syncError });
+  favSync.push(favorites);
+  if (!shared.favs) save(SHARED_KEY, (shared = { ...shared, favs: true }));
+}
+
+function stopSync() {
+  sync?.stop();
+  favSync?.stop();
+  sync = favSync = null;
+}
+
+function applyRemoteFavorites(remote) {
+  if (JSON.stringify(remote) === JSON.stringify(favorites)) return; // our own change coming back
+  favorites = remote;
+  save(FAV_KEY, favorites);
+  refreshView();
 }
 
 // Another phone (or our own queued change) changed the list. Items keep their objects, so open
@@ -901,21 +922,24 @@ function applyRemote(items) {
   });
   save(LIST_KEY, list);
   updateBadge();
-  refreshList();
+  refreshView();
 }
 
-const onList = () => location.hash.startsWith("#/list");
+// Redraws the list or favorites page after a change from another phone.
+const syncedView = () => (location.hash.startsWith("#/list") ? renderList : location.hash.startsWith("#/fav") ? renderFavorites : null);
 const typing = () => document.activeElement?.tagName === "INPUT" && $view.contains(document.activeElement);
-function refreshList() {
-  if (!onList()) return;
-  if (typing()) staleList = true; // don't wipe what is being typed; redraw when it loses focus
-  else renderList();
+function refreshView() {
+  const render = syncedView();
+  if (!render) return;
+  if (typing()) staleView = true; // don't wipe what is being typed; redraw when it loses focus
+  else render();
 }
 $view.addEventListener("focusout", () =>
   setTimeout(() => {
-    if (staleList && onList() && !typing()) {
-      staleList = false;
-      renderList();
+    const render = syncedView();
+    if (staleView && render && !typing()) {
+      staleView = false;
+      render();
     }
   }),
 );
@@ -935,7 +959,7 @@ async function startSharing() {
   renderList();
   const id = newListId();
   try {
-    await createList(id, list);
+    await createList(id, list, favorites);
   } catch (err) {
     console.warn("Share:", err);
     creating = false;
@@ -946,14 +970,13 @@ async function startSharing() {
   creating = false;
   shared = { id };
   save(SHARED_KEY, shared);
-  startSync(id, list);
+  startSync(id, list, favorites);
   renderList();
   toast("Списъкът е споделен – изпрати връзката");
 }
 
 function stopSharing() {
-  sync?.stop();
-  sync = null;
+  stopSync(); // this phone keeps its copy of the list and favorites
   shared = null;
   save(SHARED_KEY, null);
   sharePanel = false;
@@ -964,7 +987,7 @@ function stopSharing() {
 function sharePanelEl() {
   if (shared) {
     return h("div", { class: "share-panel" },
-      h("p", {}, h("b", {}, "Споделен списък. "), "Всеки с връзката вижда и променя същия списък."),
+      h("p", {}, h("b", {}, "Споделен списък. "), "Всеки с връзката вижда и променя същия списък и любими."),
       h("input", { class: "share-link", readonly: true, value: listLink(shared.id), "aria-label": "Връзка към списъка", onfocus: (e) => e.target.select() }),
       h("div", { class: "actions" },
         h("button", { class: "btn", onclick: sendLink }, "Изпрати връзката"),
@@ -974,7 +997,7 @@ function sharePanelEl() {
     );
   }
   return h("div", { class: "share-panel" },
-    h("p", {}, "Пазарувайте заедно: всеки с връзката вижда и променя същия списък, а промените идват веднага."),
+    h("p", {}, "Пазарувайте заедно: всеки с връзката вижда и променя същия списък и любими, а промените идват веднага."),
     h("div", { class: "actions" },
       h("button", { class: "btn", disabled: creating, onclick: startSharing }, creating ? "Споделям…" : "Сподели списъка"),
       h("button", { class: "btn ghost", onclick: sendText }, "Изпрати като текст"),
@@ -1022,14 +1045,18 @@ function renderJoin(id) {
     return;
   }
   if (shared?.id === id) return location.replace("#/list");
+  const mine = [
+    list.length && `${list.length} ${list.length === 1 ? "продукт" : "продукта"} от твоя списък`,
+    favorites.length && `${favorites.length} от твоите любими`,
+  ].filter(Boolean);
   const note = shared
     ? "Този телефон ще спре да следи другия споделен списък. Той остава за останалите."
-    : list.length
-      ? `${list.length} ${list.length === 1 ? "продукт" : "продукта"} от твоя списък ще бъдат добавени в него.`
+    : mine.length
+      ? `${mine.join(" и ")} ще бъдат добавени в него.`
       : null;
   $view.replaceChildren(
     h("div", { class: "share-panel" },
-      h("p", {}, "Някой сподели с теб списък за пазаруване. Всеки с връзката вижда и променя същия списък."),
+      h("p", {}, "Някой сподели с теб списък за пазаруване. Всеки с връзката вижда и променя същия списък и любими."),
       note && h("p", { class: "muted" }, note),
       h("div", { class: "actions" },
         h("button", { class: "btn", onclick: () => join(id) }, "Присъедини се"),
@@ -1040,18 +1067,20 @@ function renderJoin(id) {
 }
 
 function join(id) {
-  if (shared) list = []; // switching lists: the old one stays on the server for the others
-  sync?.stop();
+  if (shared) list = favorites = []; // switching lists: the old one stays on the server for the others
+  stopSync();
   shared = { id };
   save(SHARED_KEY, shared);
   save(LIST_KEY, list);
+  save(FAV_KEY, favorites);
   updateBadge();
-  startSync(id, []); // [] = upload this phone's own items into the shared list
+  startSync(id, [], []); // [] = upload this phone's own items and favorites into the shared list
   location.replace("#/list");
 }
 
 // ---------- boot ----------
-if (shared?.id) startSync(shared.id, list);
+// A list shared before favorites were shared: upload this phone's favorites into it once.
+if (shared?.id) startSync(shared.id, list, shared.favs ? favorites : []);
 updateBadge();
 route();
 if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
