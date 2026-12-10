@@ -24,6 +24,14 @@ npm start        # http://localhost:5173 (+ LAN URL for your phone)
   `scripts/words.js`) and no price. A tap that misses every offer saves a picture of that spot.
   OCR takes ~3 minutes for 50 pages and is cached per page in `cache/ocr/`.
 
+## Favorites
+
+The **Любими** tab keeps search phrases you buy often (e.g. „сирене“, „кафе lavazza“) and shows,
+on one page, every current or upcoming offer that matches each of them, so you don't have to search
+or scroll through the leaflets. Add one there, or with the star above search results. Favorites
+are phrases rather than single offers because leaflet products change every week. They are kept
+on the device (localStorage) and are not part of the shared list.
+
 ## Shared lists
 
 The share button on the list screen makes the list shared: everyone who opens its link sees and
