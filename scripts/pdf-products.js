@@ -9,9 +9,10 @@
 import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 const PRICE = /^(\d{1,4})[.,](\d{2})\s*(€|лв\.?)?\s*\*?$/;
-const DISCOUNT = /^-\s?\d{1,2}\s?%$/;
+// "-24%" (Kaufland) or "24%" (Lidl, printed over "по-евтино"): a discount badge, never a name.
+const DISCOUNT = /^[-–]?\s?\d{1,2}\s?%$/;
 export const QUANTITY = /\d\s*(x\s*\d+\s*)?(g|kg|ml|l|г|гр|кг|мл|л|бр|м|см|cl)(?!\p{L})|\/\s*(опаковка|onakoвka|кг|бр|л)/iu;
-const NOISE = /^(акция|цена|(супер|топ|ниска|мега|нова) цена|€|лв\.?|\*|ново|new|xtra|lidl plus|клас:? ?i+|%|-|\d{1,3}|xxl( .*)?|xtra( .*)?)$/i;
+const NOISE = /^(по-евтино|(само )?с lidl plus|акция|цена|(супер|топ|ниска|мега|нова) цена|€|лв\.?|\*|ново|new|xtra|lidl plus|клас:? ?i+|%|-|\d{1,3}|xxl( .*)?|xtra( .*)?)$/i;
 
 const area = (b) => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
 const union = (a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
