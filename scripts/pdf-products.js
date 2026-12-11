@@ -12,7 +12,7 @@ const PRICE = /^(\d{1,4})[.,](\d{2})\s*(€|лв\.?)?\s*\*?$/;
 // "-24%" (Kaufland) or "24%" (Lidl, printed over "по-евтино"): a discount badge, never a name.
 const DISCOUNT = /^[-–]?\s?\d{1,2}\s?%$/;
 export const QUANTITY = /\d\s*(x\s*\d+\s*)?(g|kg|ml|l|г|гр|кг|мл|л|бр|м|см|cl)(?!\p{L})|\/\s*(опаковка|onakoвka|кг|бр|л)/iu;
-const NOISE = /^(по-евтино|(само )?с lidl plus|акция|цена|(супер|топ|ниска|мега|нова) цена|€|лв\.?|\*|ново|new|xtra|lidl plus|клас:? ?i+|%|-|\d{1,3}|xxl( .*)?|xtra( .*)?)$/i;
+const NOISE = /^(\d+ ?\+ ?\d+|безплатно|гратис|около|ценадо|на покупка|от свежата витрина|цена ?([\d.,]+ ?€? ?)?до( .*)?|от (понеделник|вторник|сряда|четвъртък|петък|събота|неделя)( .*)?|продуктите,? обозначени.*|по-евтино|(само )?с lidl plus|акция|цена|(супер|топ|ниска|мега|нова) цена|€|лв\.?|\*|ново|new|xtra|lidl plus|клас:? ?i+|%|-|\d{1,3}|xxl( .*)?|xtra( .*)?)$/i;
 
 const area = (b) => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
 const union = (a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
@@ -22,13 +22,16 @@ const contains = (outer, inner) => inner[0] >= outer[0] - 0.5 && inner[1] >= out
 const clip = (b) => [Math.max(0, b[0]), Math.max(0, b[1]), Math.min(100, b[2]), Math.min(100, b[3])];
 const round = (b) => b.map((v) => Math.round(v * 10) / 10);
 const isCaps = (s) => /\p{L}/u.test(s) && s === s.toUpperCase();
+// Only a pack size ("4 бр.", "2.3 kg"): printed as a badge, never a product's name.
+const qtyOnly = (str) => QUANTITY.test(str) && !/\p{L}{3,}/u.test(str.replace(QUANTITY, ""));
 
 /** Text items with page-percentage boxes and font size. Joins "2.79" + "€" pieces drawn separately. */
 async function textItems(page, vp) {
   const tc = await page.getTextContent();
   const items = [];
   for (const it of tc.items) {
-    const str = it.str.replace(/\s+/g, " ").replace(/[oо][nп][aа][kк][oо][вb][kк][aа]/giu, "опаковка").trim();
+    // Some leaflets print "%" as the small form "﹪" (U+FE6A) or full-width "％" (U+FF05).
+    const str = it.str.replace(/[﹪％]/g, "%").replace(/\s+/g, " ").replace(/[oо][nп][aа][kк][oо][вb][kк][aа]/giu, "опаковка").trim();
     if (!str) continue;
     const [, , c, d, e, f] = it.transform;
     const size = Math.hypot(c, d);
@@ -122,7 +125,12 @@ function pageProducts(items, images) {
   const weights = new Map();
   for (const it of items) if (/\p{L}{3}/u.test(it.str)) weights.set(it.size, (weights.get(it.size) || 0) + it.str.length);
   const body = [...weights].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 10;
-  const maxPrice = Math.max(...prices.map((p) => p.size));
+  // The reference size is the biggest price, unless one "hero" offer is printed far bigger than
+  // every other: then the next size, or the page's normal offers would count as small print.
+  const sizes = [...new Set(prices.map((p) => p.size))].sort((a, b) => b - a);
+  // (Some PDFs draw the same price twice on the same spot: count places, not text items.)
+  const heroes = new Set(prices.filter((p) => p.size === sizes[0]).map((p) => p.box.map(Math.round).join())).size;
+  const maxPrice = heroes === 1 && sizes[1] >= body * 1.8 && sizes[0] > sizes[1] * 1.6 ? sizes[1] : sizes[0];
   // An offer's own price is printed much larger than body text and old prices.
   const anchors = prices.filter((p) => p.size >= Math.max(body * 1.8, maxPrice * 0.45));
   // A smaller "price" right next to a much bigger one is its crossed-out old price.
@@ -149,7 +157,7 @@ function pageProducts(items, images) {
   pairs.sort((x, y) => x.d - y.d);
   const used = new Set();
   for (const { b, p, d } of pairs) {
-    if (d > 20 || p.main || used.has(b) || !/\p{L}{2}/u.test(b.lines.map((l) => l.str).join(""))) continue;
+    if (d > 20 || p.main || used.has(b) || !b.lines.some((l) => /\p{L}{2}/u.test(l.str) && !qtyOnly(l.str))) continue;
     p.main = b;
     used.add(b);
   }
@@ -172,8 +180,10 @@ function pageProducts(items, images) {
     .filter((p) => p.main)
     .map((p) => {
       const lines = p.main.lines;
-      const titleSize = Math.max(...lines.map((l) => l.size));
-      const title = lines.filter((l) => l.size >= titleSize * 0.95);
+      // The title is the biggest text, but not a pack-size badge printed bigger ("4 бр.", "2.3 kg").
+      const named = lines.filter((l) => /\p{L}{2}/u.test(l.str) && !qtyOnly(l.str));
+      const titleSize = Math.max(...(named.length ? named : lines).map((l) => l.size));
+      const title = lines.filter((l) => l.size >= titleSize * 0.95 && !qtyOnly(l.str));
       const brandLines = [];
       for (const l of title) if (isCaps(l.str) && title.indexOf(l) === brandLines.length) brandLines.push(l);
       const rest = [...lines.filter((l) => !title.includes(l)), ...p.extra.flatMap((b) => b.lines)];
@@ -181,7 +191,8 @@ function pageProducts(items, images) {
       const nameLines = title.filter((l) => !brandLines.includes(l) && l !== quantity);
       const brand = brandLines.map((l) => l.str).join(" ") || null;
       // Footnotes printed under a name start with "*" ("* Цената не включва амбалаж"): cut them off.
-      const name = nameLines.map((l) => l.str).join(" ").replace(/\s+\*.*$/, "").replace(/\s+/g, " ").trim() || brand;
+      // Words hyphenated across lines ("съдо-" + "миялна") are joined back.
+      const name = nameLines.map((l) => l.str).join(" ").replace(/\s+\*.*$/, "").replace(/(\p{L})- (\p{Ll})/gu, "$1$2").replace(/\s+/g, " ").trim() || brand;
       const oldPrice = p.small.find((it) => PRICE.test(it.str) && num(it.str) > num(p.anchor.str));
       const discount = p.small.find((it) => DISCOUNT.test(it.str));
       let box = p.text;
