@@ -86,7 +86,63 @@ export async function applyBillaText(b, perPage, tagsPerPage = []) {
     b.end = page.end;
   }
   const tagged = applyTags(perPage, tagsPerPage, page.offers, offerOf);
-  return { matched, tagged, offers: page.offers.length, url: page.url };
+  const unplaced = locateRest(page.offers, offerOf, perPage.length);
+  if (process.env.BILLA_ORDER_CHECK) orderCheck(page.offers, offerOf);
+  return { matched, tagged, offers: page.offers.length, url: page.url, unplaced };
+}
+
+/**
+ * The offers neither the name OCR nor the price tags found on a page. The text version lists
+ * offers in leaflet order, so each one sits between the pages of the placed offers before and
+ * after it. Returns one list per page (on the first page it could be on), each entry with
+ * `pages: [first, last]` (1-based) when the offer could be on more than one page.
+ */
+function locateRest(offers, offerOf, pageCount) {
+  const pageAt = offers.map((_, i) => offerOf.get(i)?.page ?? null);
+  const near = (i, dir) => {
+    for (let k = i + dir; k >= 0 && k < offers.length; k += dir) if (pageAt[k] != null) return pageAt[k];
+    return dir < 0 ? 0 : pageCount - 1;
+  };
+  const perPage = Array.from({ length: pageCount }, () => []);
+  offers.forEach((o, i) => {
+    if (pageAt[i] != null) return;
+    // Neighbours can be out of order where the text version lists a page's offers differently.
+    const [a, b] = [near(i, -1), near(i, 1)].sort((x, y) => x - y);
+    const product = {
+      name: o.name.charAt(0).toUpperCase() + o.name.slice(1),
+      brand: null,
+      quantity: o.quantity,
+      description: o.description,
+      price: o.price,
+      oldPrice: o.oldPrice,
+      discount: o.discount,
+      note: o.note,
+      exact: true,
+    };
+    if (b > a) product.pages = [a + 1, b + 1];
+    perPage[a].push(product);
+  });
+  return perPage;
+}
+
+// Debug: how well leaflet order predicts the page of offers whose page is known (BILLA_ORDER_CHECK=1).
+function orderCheck(offers, offerOf) {
+  const pageAt = offers.map((_, i) => offerOf.get(i)?.page ?? null);
+  let n = 0, one = 0, inRange = 0;
+  const widths = {};
+  pageAt.forEach((p, i) => {
+    if (p == null) return;
+    let a = null, b = null;
+    for (let k = i - 1; k >= 0; k--) if (pageAt[k] != null) { a = pageAt[k]; break; }
+    for (let k = i + 1; k < offers.length; k++) if (pageAt[k] != null) { b = pageAt[k]; break; }
+    if (a == null || b == null) return;
+    n++;
+    const [lo, hi] = [Math.min(a, b), Math.max(a, b)];
+    if (lo === hi && p === lo) one++;
+    if (p >= lo && p <= hi) inRange++;
+    widths[hi - lo] = (widths[hi - lo] || 0) + 1;
+  });
+  console.log(`  order check: ${n} placed offers; ${one} right on a single page, ${inRange} inside their neighbours' page range; range widths ${JSON.stringify(widths)}`);
 }
 
 function parseOffer(text, prices) {

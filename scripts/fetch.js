@@ -41,6 +41,7 @@ for (const [store, discover] of Object.entries(STORES)) {
     // Products + tap areas from the PDF text layer. Pages without one (Billa) get
     // products: null, which the app treats as "tap to save a picture".
     let perPage = [];
+    let more = []; // Billa offers placed by leaflet order only, one list per page
     if (b.pdf) {
       try {
         const pdfFile = path.join(CACHE, "pdfs", `${b.id}.pdf`);
@@ -93,7 +94,11 @@ for (const [store, discover] of Object.entries(STORES)) {
         let text = null;
         try {
           text = await applyBillaText(b, perPage, tags);
-          if (text) console.log(`  ${text.matched} matched by name + ${text.tagged} by price tag, of ${text.offers} offers in the text version (${text.url})`);
+          if (text) {
+            more = text.unplaced;
+            const n = more.reduce((k, l) => k + l.length, 0);
+            console.log(`  ${text.matched} matched by name + ${text.tagged} by price tag, of ${text.offers} offers in the text version (${text.url}); ${n} more listed by leaflet order without a tap area`);
+          }
           else console.warn("  no text version for this leaflet yet: OCR names only");
         } catch (err) {
           console.warn(`  text version failed: ${err.message}`);
@@ -110,7 +115,8 @@ for (const [store, discover] of Object.entries(STORES)) {
       }
     }
     for (const p of b.pages) livePages.add(p.key);
-    b.pages = b.pages.map(({ url, ...p }, i) => ({ ...p, products: perPage[i] ?? null }));
+    // `more`: Billa offers known from the text version but not found on the page (no tap area).
+    b.pages = b.pages.map(({ url, ...p }, i) => ({ ...p, products: perPage[i] ?? null, ...(more?.[i]?.length && { more: more[i] }) }));
     delete b.pdf;
     delete b.imageType;
     delete b.catalogue; // b.ocr stays: the app shows names as OCR guesses and saves a picture for other taps

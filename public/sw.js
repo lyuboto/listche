@@ -1,5 +1,5 @@
 // Offline support: app shell + data network-first, page images and the Firebase SDK cache-first.
-const SHELL = "shell-v8";
+const SHELL = "shell-v9";
 const IMAGES = "images-v2";
 const SDK = "firebase-sdk-v1"; // versioned URLs never change, so cache-first is safe
 const FILES = ["./", "index.html", "app.js", "sync.js", "style.css", "manifest.webmanifest", "icon.svg"];

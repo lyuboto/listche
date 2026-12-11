@@ -78,6 +78,13 @@ async function build() {
         offers.push(makeOffer(brochure, page, p, i));
         brochure.offerCount++;
       });
+      // Billa offers known from the text version but not found on the page: page is approximate.
+      (page.more || []).forEach((p, i) => {
+        const o = makeOffer(brochure, page, p, `m${i}`);
+        if (p.pages) o.pages = p.pages;
+        offers.push(o);
+        brochure.offerCount++;
+      });
     }
   });
   const byId = new Map(offers.map((o) => [o.id, o]));

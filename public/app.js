@@ -245,7 +245,9 @@ function allOffers() {
     const docs = await Promise.all((await getIndex()).map((b) => getBrochure(b.id).catch(() => null)));
     return docs.filter(Boolean).flatMap((doc) =>
       doc.pages.flatMap((page) =>
-        (page.products || []).map((p) => {
+        // `more`: offers known to be in the leaflet but not found on the page, so they have no
+        // tap area; they show the whole page.
+        [...(page.products || []), ...(page.more || []).map((p) => ({ ...p, box: [0, 0, 100, 100], loose: true }))].map((p) => {
           const text = [p.brand, p.name, p.quantity].filter(Boolean).join(" ").toLowerCase();
           return { doc, page, p, text, fold: fold(text) };
         }),
@@ -361,7 +363,7 @@ function resultRow({ doc, page, p }) {
         p.oldPrice != null ? h("span", { class: "old" }, eur(p.oldPrice)) : null,
         [p.brand, p.quantity].filter(Boolean).length ? ` ${p.price != null ? "· " : ""}${[p.brand, p.quantity].filter(Boolean).join(" · ")}` : "",
       ),
-      h("div", { class: "detail" }, h("span", { class: `store ${doc.store}` }, STORES[doc.store] || doc.store), upcoming(doc) ? ` от ${date(doc.start)} до ${date(doc.end)}` : ` до ${date(doc.end)}`, p.note ? h("span", { class: "note" }, ` · ${p.note}`) : null),
+      h("div", { class: "detail" }, h("span", { class: `store ${doc.store}` }, STORES[doc.store] || doc.store), upcoming(doc) ? ` от ${date(doc.start)} до ${date(doc.end)}` : ` до ${date(doc.end)}`, p.loose ? ` · ${p.pages ? `стр. ${p.pages[0]}–${p.pages[1]}` : `стр. ${page.n}`}` : null, p.note ? h("span", { class: "note" }, ` · ${p.note}`) : null),
     ),
     btn,
   );
@@ -624,7 +626,8 @@ function addCrop(doc, page, img, x, y) {
     },
   });
 }
-const uid = (doc, page, p) => `${doc.id}|${page.n}|${p.box.join(",")}`;
+// Products are told apart by their tap area; offers without one (`loose`) by their name.
+const uid = (doc, page, p) => `${doc.id}|${page.n}|${p.loose ? `~${p.name.slice(0, 120)}` : p.box.join(",")}`;
 
 // The tapped page image may still be loading (lazy): make the picture once it arrives.
 function whenLoaded(img, make) {
