@@ -273,8 +273,9 @@ function learnDigits(tags, offers) {
       const p = digitsOfPrice(o.price);
       if (o.discount !== t.discount || p.length !== read.length) return false;
       const known = read.filter((d) => d.guess !== "?").length;
-      const wrong = read.filter((d, i) => d.guess !== "?" && d.guess !== p[i]).length;
-      return wrong <= (known >= 3 ? 1 : 0);
+      const wrong = read.filter((d, i) => d.guess !== "?" && d.guess !== p[i]);
+      // At least two digits read, and the only mistake allowed is a 7 read as 1.
+      return known >= 2 && wrong.every((d) => d.guess === "1" && p[read.indexOf(d)] === "7") && wrong.length <= 1;
     });
     // Different offers may share discount and price: fine, the digits are the same.
     if (!fits.length || new Set(fits.map((o) => o.price)).size !== 1) continue;
@@ -299,11 +300,27 @@ function readDigit(d, samples) {
 /** Fills in `amount` (the price) on every tag that has readable digits. */
 export function readPrices(tags, offers) {
   const samples = learnDigits(tags, offers);
-  for (const t of tags) {
-    if (!t.digits) continue;
+  const read = (t) => {
     const text = `${t.digits.euros.map((d) => readDigit(d, samples)).join("")}.${t.digits.cents.map((d) => readDigit(d, samples)).join("")}`;
-    t.amount = /^\d+\.\d\d$/.test(text) ? Number(text) : null;
+    return /^\d+\.\d\d$/.test(text) ? Number(text) : null;
+  };
+  // Second round: a tag whose price, read with the shapes learnt so far, belongs to an offer with
+  // its discount teaches its digits too. That fills in digits the first round saw only a few times.
+  const learnt = new Set();
+  for (let round = 0; round < 3; round++) {
+    let more = 0;
+    for (const t of tags) {
+      if (!t.digits || !t.discount || learnt.has(t)) continue;
+      const amount = read(t);
+      if (amount == null || !offers.some((o) => o.discount === t.discount && Math.abs(o.price - amount) < 0.005)) continue;
+      const truth = digitsOfPrice(amount);
+      [...t.digits.euros, ...t.digits.cents].forEach((d, i) => (samples[truth[i]] ??= []).push(d.shape));
+      learnt.add(t);
+      more++;
+    }
+    if (!more) break;
   }
+  for (const t of tags) if (t.digits) t.amount = read(t);
   return Object.keys(samples).length;
 }
 
