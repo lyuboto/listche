@@ -22,7 +22,12 @@ npm start        # http://localhost:5173 (+ LAN URL for your phone)
   billa.bg/promocii), which gives the exact name, pack size, price, old price and discount. Offers
   that can't be matched keep their OCR name (corrected against the week's Lidl/Kaufland words and
   `scripts/words.js`) and no price. A tap that misses every offer saves a picture of that spot.
-  OCR takes ~3 minutes for 50 pages and is cached per page in `cache/ocr/`.
+  Names printed on photos often can't be read, so `scripts/billa-tags.js` also finds every offer's
+  price tag (the red "-38%" label over the white price box) by colour, reads the discount and the
+  price, and matches the tag to the text version's offer by price, discount and page order. The
+  price font beats Tesseract for some digits, so the digit shapes are learnt each run from tags
+  that fit only one offer. Together this finds ~87% of Billa's offers (name OCR alone: ~66%).
+  OCR takes ~3 minutes for 50 pages and is cached per page in `cache/ocr/` and `cache/tags/`.
 
 ## Favorites
 
@@ -105,6 +110,7 @@ warning first, and one click on **Enable workflow** in the Actions tab restarts 
 - `scripts/pdf-products.js` – product detection from the PDF text layer
 - `scripts/billa-ocr.js`, `scripts/words.js` – where Billa's offers are on each page (OCR)
 - `scripts/billa-text.js` – exact Billa names and prices from the text version of the leaflet
+- `scripts/billa-tags.js` – where Billa's offers are, from their price tags (finds the ones name OCR misses)
 - `mcp/` – MCP server: `catalog.js` (data, search, unit prices), `server.js` (tools), `stdio.js` / `http.js` (transports)
 - `public/` – the mobile web app (no build step); the list is stored on the device (localStorage)
   and, once shared, in Firestore (`public/sync.js`, rules in `firestore.rules`)

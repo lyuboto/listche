@@ -3,6 +3,7 @@
 // It lists every offer in leaflet order but not where it sits on the page, so the OCR tap areas
 // (billa-ocr.js) are matched to these offers by name, pack size and page order.
 import { get, today } from "./lib.js";
+import { applyTags } from "./billa-tags.js";
 
 const SITE = "https://ssbbilla.site";
 // Pages that list the others: the weekly leaflet, the upcoming one (sometimes next week's text is
@@ -51,31 +52,41 @@ export function billaTextPages() {
 }
 
 /**
- * Fills in exact names and prices from the text version that belongs to this leaflet.
+ * Fills in exact names and prices from the text version that belongs to this leaflet, first on the
+ * name OCR's products, then from the price tags (`tagsPerPage`, from billa-tags.js), which add the
+ * offers whose names OCR couldn't read.
  * A weekly leaflet is matched by its dates. A catalogue has no dates on billa.bg, so every text page
  * is tried and the one that matches most of its products wins; its dates become the catalogue's.
- * Returns { matched, offers, url } or null when no text version fits.
+ * Returns { matched, tagged, offers, url } or null when no text version fits.
  */
-export async function applyBillaText(b, perPage) {
+export async function applyBillaText(b, perPage, tagsPerPage = []) {
   const pages = await billaTextPages();
   const total = perPage.reduce((n, p) => n + (p?.length || 0), 0);
+  let page = null;
+  let offerOf = new Map();
+  let matched = 0;
   if (!b.catalogue) {
-    const page = pages.find((p) => p.end === b.end && (!b.start || p.start === b.start));
-    return page ? { matched: applyOffers(perPage, page.offers), offers: page.offers.length, url: page.url } : null;
+    page = pages.find((p) => p.end === b.end && (!b.start || p.start === b.start));
+    if (!page) return null;
+    matched = applyOffers(perPage, page.offers, offerOf);
+  } else {
+    let best = null;
+    for (const p of pages) {
+      if (p.end < today()) continue;
+      const trial = structuredClone(perPage);
+      const map = new Map();
+      const n = applyOffers(trial, p.offers, map);
+      if (!best || n > best.matched) best = { page: p, matched: n, trial, map };
+    }
+    // A weekly text page shares a few products with any catalogue; the real one matches most of them.
+    if (!best || best.matched < Math.max(20, total * 0.4)) return null;
+    perPage.splice(0, perPage.length, ...best.trial);
+    ({ page, matched, map: offerOf } = best);
+    b.start = page.start;
+    b.end = page.end;
   }
-  let best = null;
-  for (const page of pages) {
-    if (page.end < today()) continue;
-    const trial = structuredClone(perPage);
-    const matched = applyOffers(trial, page.offers);
-    if (!best || matched > best.matched) best = { page, matched, trial };
-  }
-  // A weekly text page shares a few products with any catalogue; the real one matches most of them.
-  if (!best || best.matched < Math.max(20, total * 0.4)) return null;
-  perPage.splice(0, perPage.length, ...best.trial);
-  b.start = best.page.start;
-  b.end = best.page.end;
-  return { matched: best.matched, offers: best.page.offers.length, url: best.page.url };
+  const tagged = applyTags(perPage, tagsPerPage, page.offers, offerOf);
+  return { matched, tagged, offers: page.offers.length, url: page.url };
 }
 
 function parseOffer(text, prices) {
@@ -151,9 +162,9 @@ function score(product, offer) {
  * Fills in exact name/price on the OCR products (one list per page, in page order) from the
  * offers (leaflet order). Confident matches pin down which offers belong to which pages; every
  * other product is only matched within the window between its neighbouring pages' offers.
- * Returns the number of products matched.
+ * Returns the number of products matched; `offerOf` gets offer index -> { product, page }.
  */
-export function applyOffers(perPage, offers) {
+export function applyOffers(perPage, offers, offerOf = new Map()) {
   const pick = (cands, minScore) => {
     let best = null;
     for (const c of cands) if (c.s >= minScore && (!best || c.s > best.s)) best = c;
@@ -217,6 +228,7 @@ export function applyOffers(perPage, offers) {
       note: o.note,
       exact: true,
     });
+    offerOf.set(item.match, { product: item.p, page: item.page });
     matched++;
   }
   return matched;

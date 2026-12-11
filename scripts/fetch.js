@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { CACHE, DATA, exists, get, pool, readJson, today, writeJson } from "./lib.js";
 import { createOcr, linesToProducts, ocrLines, vocabulary } from "./billa-ocr.js";
+import { createDigitOcr, readTags } from "./billa-tags.js";
 import { applyBillaText } from "./billa-text.js";
 import { extractProducts } from "./pdf-products.js";
 import { STORES } from "./sources.js";
@@ -81,11 +82,18 @@ for (const [store, discover] of Object.entries(STORES)) {
       try {
         perPage = await ocrBrochure(b, dir, ext);
         console.log(`  ${perPage.reduce((n, p) => n + p.length, 0)} products read with OCR`);
+        let tags = [];
+        try {
+          tags = await tagBrochure(b, dir, ext);
+          console.log(`  ${tags.reduce((n, t) => n + t.length, 0)} price tags found`);
+        } catch (err) {
+          console.warn(`  price tags failed: ${err.message}`);
+        }
         // Exact names and prices from Billa's text version of the leaflet, when it is out.
         let text = null;
         try {
-          text = await applyBillaText(b, perPage);
-          if (text) console.log(`  ${text.matched} matched to ${text.offers} offers in the text version (${text.url})`);
+          text = await applyBillaText(b, perPage, tags);
+          if (text) console.log(`  ${text.matched} matched by name + ${text.tagged} by price tag, of ${text.offers} offers in the text version (${text.url})`);
           else console.warn("  no text version for this leaflet yet: OCR names only");
         } catch (err) {
           console.warn(`  text version failed: ${err.message}`);
@@ -127,8 +135,10 @@ for (const dir of [path.join(DATA, "b"), path.join(DATA, "img"), path.join(CACHE
   }
 }
 if (!only) {
-  for (const name of await fs.readdir(path.join(CACHE, "ocr")).catch(() => [])) {
-    if (!livePages.has(name.replace(/\.json$/, ""))) await fs.rm(path.join(CACHE, "ocr", name), { force: true });
+  for (const sub of ["ocr", "tags"]) {
+    for (const name of await fs.readdir(path.join(CACHE, sub)).catch(() => [])) {
+      if (!livePages.has(name.replace(/\.json$/, ""))) await fs.rm(path.join(CACHE, sub, name), { force: true });
+    }
   }
 }
 console.log(`\n${all.length} brochures in public/data/index.json`);
@@ -170,4 +180,25 @@ async function ocrBrochure(b, dir, ext) {
     await Promise.all(workers.map((w) => w.terminate()));
   }
   return lines.map((l) => linesToProducts(l, vocab));
+}
+
+// Billa's price tags per page (billa-tags.js), cached per page like the OCR lines.
+async function tagBrochure(b, dir, ext) {
+  const cacheDir = path.join(CACHE, "tags");
+  await fs.mkdir(cacheDir, { recursive: true });
+  const tags = await Promise.all(b.pages.map(async (p) => readJson(path.join(cacheDir, `${p.key}.json`))));
+  const todo = b.pages.map((_, i) => i).filter((i) => !tags[i]);
+  if (todo.length) {
+    const worker = await createDigitOcr(path.join(CACHE, "tessdata"));
+    try {
+      for (const i of todo) {
+        const p = b.pages[i];
+        tags[i] = await readTags(worker, path.join(dir, `${p.n}.${ext}`));
+        await writeJson(path.join(cacheDir, `${p.key}.json`), tags[i]);
+      }
+    } finally {
+      await worker.terminate();
+    }
+  }
+  return tags;
 }
