@@ -411,26 +411,61 @@ async function renderFavorites() {
   };
   const removeBtn = (q) => h("button", { class: "fav-remove", "aria-label": `Премахни ${q} от любими`, title: "Премахни от любими", onclick: () => remove(q) }, "×");
 
+  // Each favorite folds to one line with its number of offers; which ones are open is remembered.
+  // A single favorite on offer is always open: there is nothing to scan past.
+  const open = new Set(prefs.favOpen || []);
+  const saveOpen = () => {
+    prefs.favOpen = [...open].filter((q) => favorites.includes(q));
+    save(PREFS_KEY, prefs);
+  };
   const groups = onOffer.map(([q, offers]) => {
-    const shown = offers.slice(0, 8);
-    const section = h("section", { class: "group" },
-      h("h2", {},
+    const removeInSummary = removeBtn(q);
+    removeInSummary.addEventListener("click", (e) => e.preventDefault()); // don't fold/unfold
+    const section = h("details", { class: "group fav-group" },
+      h("summary", {},
         h("span", { class: "fav-term" }, q),
-        h("span", { class: "count" }, offerCount(offers.length)),
-        removeBtn(q),
+        h("span", { class: "fav-count", "aria-label": offerCount(offers.length) }, String(offers.length)),
+        removeInSummary,
       ),
-      ...shown.map(resultRow),
     );
-    if (offers.length > shown.length) {
-      const more = h("button", { class: "more" }, `Покажи всички ${offers.length}`);
-      more.addEventListener("click", () => more.replaceWith(...offers.slice(shown.length).map(resultRow)));
-      section.append(more);
+    // Rows are built the first time the group opens, so a long list of folded favorites stays light.
+    const fill = () => {
+      if (section.dataset.filled) return;
+      section.dataset.filled = "1";
+      const shown = offers.slice(0, 8);
+      section.append(...shown.map(resultRow));
+      if (offers.length > shown.length) {
+        const more = h("button", { class: "more" }, `Покажи всички ${offers.length}`);
+        more.addEventListener("click", () => more.replaceWith(...offers.slice(shown.length).map(resultRow)));
+        section.append(more);
+      }
+    };
+    if (onOffer.length === 1 || open.has(q)) {
+      fill();
+      section.open = true;
     }
+    section.addEventListener("toggle", () => {
+      if (section.open) fill();
+      if (onOffer.length === 1) return;
+      section.open ? open.add(q) : open.delete(q);
+      saveOpen();
+      allBtn && (allBtn.textContent = groups.every((g) => g.open) ? "Сгъни всички" : "Разгъни всички");
+    });
     return section;
   });
+  const allBtn = onOffer.length > 1
+    ? h("button", {
+        class: "link-btn",
+        onclick: () => {
+          const openAll = !groups.every((g) => g.open);
+          groups.forEach((g) => (g.open = openAll));
+        },
+      }, groups.every((g) => g.open) ? "Сгъни всички" : "Разгъни всички")
+    : null;
 
-  const summary = h("p", { class: "result-count" },
-    onOffer.length ? `${onOffer.length} от ${favorites.length} любими са в брошурите` : "Нито един от любимите ти продукти не е в брошурите тази седмица.");
+  const summary = h("p", { class: "result-count fav-summary" },
+    h("span", {}, onOffer.length ? `${onOffer.length} от ${favorites.length} любими са в брошурите` : "Нито един от любимите ти продукти не е в брошурите тази седмица."),
+    allBtn ?? "");
   const rest = missing.length
     ? h("section", { class: "fav-missing" },
         h("h3", {}, "Не са в брошурите сега"),

@@ -249,3 +249,14 @@ a { color: inherit; }
 .chips.wrap { flex-wrap: wrap; padding: 0; overflow: visible; }
 .chip.static { display: inline-flex; align-items: center; gap: 2px; padding: 2px 2px 2px 12px; cursor: default; font-weight: 500; }
 .chip.static .fav-remove { width: 26px; height: 26px; font-size: 16px; }
+
+/* Favorites fold to one line each: name, number of offers, remove. */
+.fav-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.link-btn { border: 0; background: transparent; color: var(--accent); font: inherit; font-weight: 700; padding: 4px 0; cursor: pointer; white-space: nowrap; }
+.fav-group > summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 10px 12px; cursor: pointer; font-weight: 700; -webkit-tap-highlight-color: transparent; }
+.fav-group > summary::-webkit-details-marker { display: none; }
+.fav-group > summary::before { content: ""; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform .15s; flex: none; margin: 0 4px 0 2px; }
+.fav-group[open] > summary::before { transform: rotate(45deg); }
+.fav-group[open] > summary { border-bottom: 1px solid var(--line); }
+.fav-count { min-width: 22px; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 700; text-align: center; }
+.fav-group > summary .fav-remove { margin-left: auto; }
