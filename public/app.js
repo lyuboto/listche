@@ -223,7 +223,10 @@ async function renderHome() {
       const searching = q.length >= 2;
       chips.hidden = grid.hidden = searching;
       results.hidden = !searching;
-      if (searching) renderResults(results, await searchOffers(q), q);
+      if (!searching) return;
+      const found = await searchOffers(q);
+      // A slower, older search must not replace the results of what is typed now.
+      if (input.value.trim() === q) renderResults(results, found, q);
     }, 150);
   });
   input.addEventListener("keydown", (e) => e.key === "Enter" && input.blur()); // closes the phone keyboard
@@ -235,11 +238,12 @@ async function renderHome() {
 }
 
 // ---------- search ----------
+// One shared load: searches typed while the leaflets are still downloading wait for the same one.
 let offersCache = null;
-async function allOffers() {
-  if (!offersCache) {
+function allOffers() {
+  offersCache ??= (async () => {
     const docs = await Promise.all((await getIndex()).map((b) => getBrochure(b.id).catch(() => null)));
-    offersCache = docs.filter(Boolean).flatMap((doc) =>
+    return docs.filter(Boolean).flatMap((doc) =>
       doc.pages.flatMap((page) =>
         (page.products || []).map((p) => {
           const text = [p.brand, p.name, p.quantity].filter(Boolean).join(" ").toLowerCase();
@@ -247,7 +251,10 @@ async function allOffers() {
         }),
       ),
     );
-  }
+  })().catch((err) => {
+    offersCache = null; // try again on the next search
+    throw err;
+  });
   return offersCache;
 }
 
