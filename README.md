@@ -63,9 +63,11 @@ open `http://127.0.0.1:5173/?emulator`.
 ## MCP server (for Claude, ChatGPT and other AI assistants)
 
 `mcp/` lets an AI assistant browse the leaflets: search offers, compare a product across stores,
-find the biggest discounts and work out where a shopping list is cheapest. It is read-only and
-reads the data published on GitHub Pages (refreshed every 15 minutes), so it needs no
-`npm run update`. Set `LISTCHE_DATA=./public/data` to use local data instead.
+find the biggest discounts, work out where a shopping list is cheapest, and put products on a
+shared Листче list. It reads the data published on GitHub Pages (refreshed every 15 minutes), so it
+needs no `npm run update`. Set `LISTCHE_DATA=./public/data` to use local data instead.
+`add_to_list` is the only tool that writes: it needs the list's share link (or `LISTCHE_LIST` set
+to it); `LISTCHE_FIRESTORE_EMULATOR=127.0.0.1:8080` sends its writes to the Firestore emulator.
 
 | Tool | What it does |
 | --- | --- |
@@ -76,6 +78,7 @@ reads the data published on GitHub Pages (refreshed every 15 minutes), so it nee
 | `top_deals` | Biggest discounts (percent or euros saved), optionally for a kind of product |
 | `plan_basket` | A shopping list → cheapest split across stores and the total in each single store |
 | `get_brochure_page` | Offers on a leaflet page, optionally with the page picture |
+| `add_to_list` | Put offers (by id) and other products on a shared Листче shopping list; an offer already there gets its quantity raised |
 
 Prompts: `weekly_menu_from_deals`, `cheapest_basket`.
 

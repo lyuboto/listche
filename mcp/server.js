@@ -1,9 +1,11 @@
 // MCP server for the Lidl, Kaufland and Billa (Bulgaria) leaflets: find offers, compare prices,
-// top deals and the cheapest way to buy a shopping list. Read-only; the transport is set up in stdio.js / http.js.
+// top deals and the cheapest way to buy a shopping list, and add items to a shared Листче list (add_to_list,
+// the only tool that writes). The transport is set up in stdio.js / http.js.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import sharp from "sharp";
 import { z } from "zod";
 import { getCatalog, loadImage, publicBrochure, publicOffer, search, SITE, STORE_NAMES, today } from "./catalog.js";
+import { addItems, manualItem, offerItem, parseListId } from "./lists.js";
 
 const STORES = Object.keys(STORE_NAMES);
 const store = z.enum(STORES);
@@ -14,7 +16,8 @@ const INSTRUCTIONS = `Листче: the current weekly leaflets (брошури)
 - Prices are in euro (EUR). Offers are valid only between validFrom and validTo; status "upcoming" means the leaflet has not started yet.
 - unitPrice is the price per kg or per litre, worked out from the pack size; use it to compare different pack sizes.
 - Some Billa offers come only from reading the leaflet picture: they have no price and their names are approximate. They are left out unless includeUnpriced is set.
-- Every offer has a link that opens the leaflet page in the Листче app (${SITE}), where the user can add it to their shopping list.`;
+- Every offer has a link that opens the leaflet page in the Листче app (${SITE}), where the user can add it to their shopping list.
+- add_to_list puts offers (by id) and other products straight onto the user's shared Листче list. It changes the user's list, so call it only after the user has approved what goes on it.`;
 
 const json = (data) => ({ content: [{ type: "text", text: JSON.stringify(data, null, 1) }] });
 const fail = (message) => ({ content: [{ type: "text", text: message }], isError: true });
@@ -289,6 +292,59 @@ export function createServer() {
         }
       }
       return result;
+    },
+  );
+
+  server.registerTool(
+    "add_to_list",
+    {
+      title: "Add to the shopping list",
+      description:
+        "Add products to the user's shared shopping list in the Листче app: leaflet offers by their id (from search results) and, optionally, other products by name (bought at regular price, listed under \"Друго\"). An offer already on the list gets its quantity raised. Needs the list's share link (Листче → Списък → Сподели) or its id, unless LISTCHE_LIST is set for the server. This changes the user's list: call it only after the user has approved the items.",
+      inputSchema: {
+        list: z.string().optional().describe("Share link of the list (https://lyuboto.github.io/listche/#/s/<id>) or its 22-character id. Default: the server's LISTCHE_LIST."),
+        items: z
+          .array(
+            z
+              .object({
+                offerId: z.string().optional().describe("Offer id from search results, e.g. \"billa-3595040~2~0\""),
+                name: z.string().min(1).max(200).optional().describe("A product with no offer, e.g. \"лук 1 кг\" (ignored when offerId is given)"),
+                qty: z.number().int().min(1).max(99).default(1).describe("Number of packs (for per-kg offers: 1, put the weight in note)"),
+                note: z.string().max(200).optional().describe("Short note shown with the item, e.g. \"≈ 1,2 кг\" or \"за мусаката\""),
+              })
+              .refine((x) => x.offerId || x.name, "each item needs offerId or name"),
+          )
+          .min(1)
+          .max(100),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    async ({ list, items }) => {
+      const id = parseListId(list || process.env.LISTCHE_LIST);
+      if (!id)
+        return fail(
+          list
+            ? "That is not a Листче list link or id. Ask the user for the share link: Листче → Списък → Сподели (it looks like https://lyuboto.github.io/listche/#/s/…)."
+            : "No list given. Ask the user for the share link of their Листче list (Листче → Списък → Сподели), or set LISTCHE_LIST for the server.",
+        );
+      const c = await getCatalog();
+      const toAdd = [];
+      const skipped = [];
+      for (const it of items) {
+        if (it.offerId) {
+          const o = c.byId.get(it.offerId);
+          if (!o) skipped.push({ offerId: it.offerId, reason: "no current offer with this id (leaflets change; search again)" });
+          else if (o.price == null) skipped.push({ offerId: it.offerId, reason: "offer has no price (read from the picture only)" });
+          else toAdd.push(offerItem(o, it.qty, it.note));
+        } else toAdd.push(manualItem(it.name, it.qty, it.note));
+      }
+      if (!toAdd.length) return fail(`Nothing added. ${JSON.stringify(skipped)}`);
+      try {
+        const res = await addItems(id, toAdd);
+        return json({ list: `${SITE}#/s/${id}`, added: res.created.length, raised: res.increased.length, ...res, skipped });
+      } catch (err) {
+        return fail(`Could not write to the list: ${err.message}`);
+      }
     },
   );
 
