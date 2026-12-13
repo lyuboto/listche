@@ -56,6 +56,7 @@ All text in Bulgarian. Prices are numbers in EUR. The script computes the totals
   ],
   "shopping": [
     {
+      "offerId": "billa-3595040~2~0",
       "name": "Пресен пилешки бут цял, Българска ферма",
       "quantity": "2 × 1 кг",
       "count": 2,
@@ -67,6 +68,7 @@ All text in Bulgarian. Prices are numbers in EUR. The script computes the totals
       "usedIn": ["r2"]
     },
     {
+      "offerId": "billa-3595040~30~4",
       "name": "Лаврак филе",
       "kg": 0.6,
       "price": 19.99,
@@ -88,6 +90,7 @@ Fields:
 - `fruit` — the promoted fruit eaten with that meal.
 - `warning` — per day, e.g. "офертата за сьомга изтича на 16.12".
 - `ingredients[]` — a string, or `{ "text", "promo": true }` to highlight promoted products.
+- `shopping[].offerId` — the offer's `id` from the listche search results. Not shown in the PDF; it is what `add_to_list` needs to put the exact offer on the user's list.
 - `shopping[].count` — number of packs; `price` and `oldPrice` are per pack. `quantity` is optional human text.
 - `shopping[].kg` — for offers priced **per kg** (loose produce, meat, fish; "За 1 кг", "цена за kg"): the weight to buy. Then `price` and `oldPrice` are the per-kg prices exactly as in the leaflet, and the script shows "0,6 кг = 11,99 €" and adds that to the total. Do not prorate prices yourself. Use either `count` or `kg`, not both.
 - `usedIn` — recipe ids that use the product, e.g. `["r2", "r5"]`; shown as recipe numbers. Free text ("закуски") is also fine.

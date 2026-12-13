@@ -82,7 +82,7 @@ The result is a **PDF file in Bulgarian** with the menu, full recipes and the sh
    ```
    It lays out the menu table, recipe cards and shopping list, works out the total and savings, and uses headless Chrome to print. If it prints "Menu JSON problems", fix the JSON and run it again. Add `--html <path>` to keep the HTML it prints from, if you want to check the layout without a PDF viewer.
    - Default output: `menu_<first-day>_<store>.pdf` (e.g. `menu_2026-12-14_billa.pdf`) in the current working directory, unless the user gave another place.
-3. Open it for the user (`open <out.pdf>` on macOS) and reply in chat — in Bulgarian — with only a short summary: store, people, days, meals, promo total and savings (from the script's output), any validity warnings, and the full path of the PDF.
+3. Open it for the user (`open <out.pdf>` on macOS) and reply in chat — in Bulgarian — with only a short summary: store, people, days, meals, promo total and savings (from the script's output), any validity warnings, and the full path of the PDF. Then go to step 5.
 
 What goes into the PDF:
 
@@ -91,6 +91,17 @@ What goes into the PDF:
 - **Shopping list (on promotion)** — product as in the leaflet, quantity to buy, price, old price, valid until, link. Quantity must cover the whole menu: packs as `count` ("2 × 1 кг"), per-kg products as `kg` (e.g. `"kg": 1.2` at €14.79/kg).
 - **Not on promotion** — basics and fresh produce at regular price, with rough quantities.
 - **Notes** — validity warnings (offers that end during the menu, upcoming leaflets).
+
+## 5. Add to the Листче list (after approval)
+
+When the menu is ready, ask the user whether to approve it and put the products on their Листче shopping list — use `AskUserQuestion` with options like `Добави промо продуктите`, `Добави всичко (и без промоция)`, `Промени менюто първо`, `Не`. Never add anything before the user says yes: `add_to_list` changes their real, shared list.
+
+- If they want changes, swap the meals, rebuild the PDF and ask again.
+- On yes, call `add_to_list` (listche MCP) once with all items:
+  - Promo products by `offerId` (kept in the menu JSON), `qty` = number of packs. Per-kg products: `qty: 1` and the weight in `note` (e.g. "≈ 1,2 кг").
+  - With "всичко", also the "not on promotion" products by `name` (e.g. "Лук 1 кг"); leave out spices, salt, oil and other pantry basics people usually have.
+- The tool needs the list's share link. If it says no list is set, ask the user for it (in the app: Списък → Сподели → copy the link `https://lyuboto.github.io/listche/#/s/…`) and pass it as `list`. The list must be shared for this to work; a list that lives only on the phone cannot be reached.
+- Report what was added, raised (already on the list) and skipped, and give the list link.
 
 Afterwards, offer to: run `plan_basket` on the shopping list to compare with other stores, or swap any meal (then rebuild the PDF).
 
