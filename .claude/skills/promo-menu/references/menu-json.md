@@ -20,16 +20,16 @@ All text in Bulgarian. Prices are numbers in EUR. The script computes the totals
       "date": "2026-12-14",
       "warning": null,
       "meals": [
-        { "meal": "Обяд", "dish": "Леща яхния със салата от зеле и моркови", "promo": ["леща", "зеле"], "leftover": null, "fruit": null },
-        { "meal": "Вечеря", "dish": "Печено пилешко бутче с картофи и броколи", "recipeId": "r2", "promo": ["пилешки бут"] }
+        { "meal": "Обяд", "dish": "Леща яхния със салата от зеле и моркови", "promo": ["леща", "зеле"], "leftover": null, "fruit": null, "cost": 2.2 },
+        { "meal": "Вечеря", "dish": "Печено пилешко бутче с картофи и броколи", "recipeId": "r2", "promo": ["пилешки бут"], "cost": 2.6 }
       ]
     },
     {
       "day": 2,
       "date": "2026-12-15",
       "meals": [
-        { "meal": "Закуска", "dish": "Овесена каша с кисело мляко", "fruit": "мандарини", "promo": ["кисело мляко", "мандарини"] },
-        { "meal": "Обяд", "dish": "Пилешко бутче със салата", "leftover": "от вечеря ден 1", "promo": [] }
+        { "meal": "Закуска", "dish": "Овесена каша с кисело мляко", "fruit": "мандарини", "promo": ["кисело мляко", "мандарини"], "cost": 1.1 },
+        { "meal": "Обяд", "dish": "Пилешко бутче със салата", "leftover": "от вечеря ден 1", "promo": [], "cost": 3.1 }
       ]
     }
   ],
@@ -85,6 +85,7 @@ All text in Bulgarian. Prices are numbers in EUR. The script computes the totals
 Fields:
 
 - `menu[].meals[].meal` — the meal names as shown in the table header: `Закуска`, `Обяд`, `Вечеря`, `Междинно` (snack). Use the same spelling every day; the columns are always ordered breakfast → lunch → snack → dinner.
+- `cost` — **required** on every meal: the approximate price of that meal in EUR for **all people** (number, e.g. `3.4`). Count only what the meal uses: promo products at the promo price prorated by the amount used (250 g of a 500 g pack at €1.19 → €0.60; 0.6 kg at €1.99/kg → €1.19), products without promotion at a rough regular price (a guess is fine), pantry basics (oil, spices, salt) as a few cents to €0.30 in total, and the meal's fruit. A recipe cooked for two meals (leftovers) splits its cost between them. The script shows it in each cell with the price per person, sums it per day and for the whole menu, and gives the average per person per meal.
 - `recipeId` — link to a recipe; leave it out for trivial meals and for leftovers.
 - `leftover` — text such as "от вечеря ден 1" when the meal is a planned leftover.
 - `fruit` — the promoted fruit eaten with that meal.

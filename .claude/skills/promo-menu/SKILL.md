@@ -82,11 +82,11 @@ The result is a **PDF file in Bulgarian** with the menu, full recipes and the sh
    ```
    It lays out the menu table, recipe cards and shopping list, works out the total and savings, and uses headless Chrome to print. If it prints "Menu JSON problems", fix the JSON and run it again. Add `--html <path>` to keep the HTML it prints from, if you want to check the layout without a PDF viewer.
    - Default output: `menu_<first-day>_<store>.pdf` (e.g. `menu_2026-12-14_billa.pdf`) in the current working directory, unless the user gave another place.
-3. Open it for the user (`open <out.pdf>` on macOS) and reply in chat — in Bulgarian — with only a short summary: store, people, days, meals, promo total and savings (from the script's output), any validity warnings, and the full path of the PDF. Then go to step 5.
+3. Open it for the user (`open <out.pdf>` on macOS) and reply in chat — in Bulgarian — with only a short summary: store, people, days, meals, promo total and savings, the average price per person per meal (from the script's output), any validity warnings, and the full path of the PDF. Then go to step 5.
 
 What goes into the PDF:
 
-- **Menu** — days as rows, meals as columns. Each cell: the dish, the promoted ingredients, the promoted fruit, and "↺ от вечеря ден 2" for planned leftovers.
+- **Menu** — days as rows, meals as columns. Each cell: the dish, the promoted ingredients, the promoted fruit, "↺ от вечеря ден 2" for planned leftovers, and the **approximate price of the meal** (`cost` in the JSON, for all people; the script adds the price per person, the day total and the menu total). Estimate it from the amounts the meal actually uses, not whole packs — see `references/menu-json.md`.
 - **Recipes** — a full recipe for every lunch and dinner and for any breakfast or snack that takes cooking (e.g. баница, палачинки, омлет). Each recipe has: servings for the number of people (double it when it is cooked for a leftover too), time, ingredients with exact quantities (mark promoted products with `"promo": true`), numbered steps that a home cook can follow without guessing (temperatures, times, order), and an optional tip (storage, leftovers, swaps). Trivial meals (кисело мляко с мед и орехи) need no recipe.
 - **Shopping list (on promotion)** — product as in the leaflet, quantity to buy, price, old price, valid until, link. Quantity must cover the whole menu: packs as `count` ("2 × 1 кг"), per-kg products as `kg` (e.g. `"kg": 1.2` at €14.79/kg).
 - **Not on promotion** — basics and fresh produce at regular price, with rough quantities.

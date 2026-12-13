@@ -23,6 +23,7 @@ const recipeIds = new Set((m.recipes || []).map((r) => r.id));
 (m.menu || []).forEach((d, i) =>
   (d.meals || []).forEach((x) => {
     if (x.recipeId && !recipeIds.has(x.recipeId)) errors.push(`day ${i + 1}: recipeId "${x.recipeId}" has no recipe`);
+    if (!(typeof x.cost === "number" && x.cost >= 0)) errors.push(`day ${i + 1} ${x.meal}: "cost" (approximate EUR for the meal, all people) must be a number`);
   }),
 );
 (m.shopping || []).forEach((s, i) => {
@@ -56,6 +57,13 @@ for (const s of m.shopping) {
   if (s.oldPrice) saved += (s.oldPrice - s.price) * qty(s);
 }
 
+// Approximate meal prices (Claude's estimate per meal, for all people).
+const approx = (n) => "≈ " + eur(n);
+const dayCost = (d) => d.meals.reduce((a, x) => a + x.cost, 0);
+const mealCount = m.menu.reduce((a, d) => a + d.meals.length, 0);
+const mealsTotal = m.menu.reduce((a, d) => a + dayCost(d), 0);
+const perMealPerson = mealCount ? mealsTotal / mealCount / m.people : 0;
+
 // ---------- sections ----------
 const ORDER = ["закуска", "обяд", "междинно", "следобедна закуска", "снакс", "вечеря"];
 const rank = (n) => { const i = ORDER.indexOf(String(n).toLowerCase()); return i < 0 ? 99 : i; };
@@ -66,7 +74,7 @@ const menuTable = `
   <tbody>${m.menu
     .map(
       (d, i) => `<tr${d.warning ? ' class="warn-row"' : ""}>
-      <td class="day"><b>Ден ${d.day ?? i + 1}</b><br><span class="muted">${esc(fmtDate(d.date))}</span>${d.warning ? `<div class="warn">⚠ ${esc(d.warning)}</div>` : ""}</td>
+      <td class="day"><b>Ден ${d.day ?? i + 1}</b><br><span class="muted">${esc(fmtDate(d.date))}</span><div class="daycost">${approx(dayCost(d))}</div>${d.warning ? `<div class="warn">⚠ ${esc(d.warning)}</div>` : ""}</td>
       ${mealNames
         .map((n) => {
           const x = d.meals.find((y) => y.meal === n);
@@ -75,13 +83,16 @@ const menuTable = `
           return `<td><div class="dish">${esc(x.dish)}${no ? ` <span class="ref">→ р. ${no}</span>` : ""}</div>
             ${x.leftover ? `<div class="left">↺ ${esc(x.leftover === true ? "остатък" : x.leftover)}</div>` : ""}
             ${x.fruit ? `<div class="fruit">🍎 ${esc(x.fruit)}</div>` : ""}
-            ${x.promo?.length ? `<div class="promo">${x.promo.map(esc).join(" · ")}</div>` : ""}</td>`;
+            ${x.promo?.length ? `<div class="promo">${x.promo.map(esc).join(" · ")}</div>` : ""}
+            <div class="cost">${approx(x.cost)}${m.people > 1 ? ` <span class="muted">(${eur(x.cost / m.people)}/човек)</span>` : ""}</div></td>`;
         })
         .join("")}
     </tr>`,
     )
     .join("")}</tbody>
-</table>`;
+  <tfoot><tr><td colspan="${mealNames.length + 1}" class="r"><b>Всички хранения ${approx(mealsTotal)}</b> <span class="muted">· средно ${eur(perMealPerson)} на човек за хранене</span></td></tr></tfoot>
+</table>
+<p class="muted small">Цената на храненето е приблизителна: използваното количество от всеки продукт по промо цена, а продуктите без промоция по обичайна цена. Сумата в списъка за пазаруване е различна, защото там се купуват цели опаковки.</p>`;
 
 const recipes = m.recipes
   .map(
@@ -152,6 +163,8 @@ const html = `<!doctype html><html lang="bg"><head><meta charset="utf-8"><title>
   .ref { font-weight: 400; color: #1f5d3a; font-size: 8.5pt; white-space: nowrap; }
   .promo { font-size: 8.5pt; color: #b0462b; margin-top: .5mm; }
   .fruit { font-size: 8.5pt; color: #3d7a2a; } .left { font-size: 8.5pt; color: #6b7a72; font-style: italic; }
+  .cost { font-size: 8.5pt; color: #1f5d3a; font-weight: 600; margin-top: .5mm; } .cost .muted { font-weight: 400; }
+  .daycost { font-size: 8.5pt; color: #1f5d3a; font-weight: 600; margin-top: .5mm; }
   .warn { font-size: 8pt; color: #a5650a; margin-top: 1mm; } .warn-row { background: #fffaf0; }
   .recipe { break-inside: avoid; border: 1px solid #e0e8e3; border-radius: 3mm; padding: 3mm 4mm; margin: 0 0 3.5mm; }
   .num { background: #1f5d3a; color: #fff; border-radius: 50%; width: 6.5mm; height: 6.5mm; display: inline-flex; align-items: center; justify-content: center; font-size: 9pt; flex: none; }
@@ -167,7 +180,7 @@ const html = `<!doctype html><html lang="bg"><head><meta charset="utf-8"><title>
   .foot { margin-top: 6mm; font-size: 8.5pt; color: #6b7a72; }
 </style></head><body>
   <h1>${esc(m.title)}</h1>
-  <div class="facts"><span>🛒 ${esc(m.store)}</span><span>👥 ${m.people} ${m.people === 1 ? "човек" : "души"}</span>${m.days ? `<span>📅 ${m.days} ${m.days === 1 ? "ден" : "дни"}${m.dateFrom ? ` от ${esc(shortDate(m.dateFrom))}` : ""}</span>` : ""}${m.meals?.length ? `<span>🍽 ${m.meals.map(esc).join(", ")}</span>` : ""}<span>💶 ${eur(total)} промо · −${eur(saved)}</span></div>
+  <div class="facts"><span>🛒 ${esc(m.store)}</span><span>👥 ${m.people} ${m.people === 1 ? "човек" : "души"}</span>${m.days ? `<span>📅 ${m.days} ${m.days === 1 ? "ден" : "дни"}${m.dateFrom ? ` от ${esc(shortDate(m.dateFrom))}` : ""}</span>` : ""}${m.meals?.length ? `<span>🍽 ${m.meals.map(esc).join(", ")}</span>` : ""}<span>💶 ${eur(total)} промо · −${eur(saved)}</span><span>🍽 ${approx(perMealPerson)} на човек за хранене</span></div>
   ${m.summary ? `<p class="summary">${esc(m.summary)}</p>` : ""}
   ${notes}
   <h2>Меню</h2>
@@ -208,4 +221,4 @@ if (!existsSync(resolve(outPath))) {
   console.error("Chrome did not write the PDF.");
   process.exit(4);
 }
-console.log(JSON.stringify({ pdf: resolve(outPath), html: htmlPath, totalEur: +total.toFixed(2), savedEur: +saved.toFixed(2), recipes: m.recipes.length, shoppingItems: m.shopping.length }));
+console.log(JSON.stringify({ pdf: resolve(outPath), html: htmlPath, totalEur: +total.toFixed(2), savedEur: +saved.toFixed(2), mealsEur: +mealsTotal.toFixed(2), perMealPerPersonEur: +perMealPerson.toFixed(2), recipes: m.recipes.length, shoppingItems: m.shopping.length }));
