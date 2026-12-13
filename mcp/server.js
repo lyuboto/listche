@@ -216,23 +216,26 @@ export function createServer() {
       const c = await getCatalog();
       const storeList = stores?.length ? stores : STORES;
       const perItem = items.map((item) => {
-        const best = bestMatches(search(c, { query: item, stores: storeList, includeUpcoming }));
+        // "check" when the item's words are not at the start of the product name (e.g. "банани" → baby fruit
+        // purée, "чесън" → pasta sauce with garlic). In each store a good match beats a cheaper partial one.
+        const strong = (o) => words(item).every((t) => o._words.name.slice(0, 2).some((w) => w.startsWith(t.slice(0, Math.max(3, t.length - 2)))));
+        const best = bestMatches(search(c, { query: item, stores: storeList, includeUpcoming }))
+          .map((m) => ({ offer: m.offer, match: strong(m.offer) ? "good" : "check" }))
+          .sort((a, b) => (a.match === "good" ? 0 : 1) - (b.match === "good" ? 0 : 1) || a.offer.price - b.offer.price);
         const byStore = {};
-        for (const m of best) byStore[m.offer.store] ??= m.offer; // best is cheapest first
-        // "check" when the item's words are not at the start of the product name (e.g. "банани" → baby fruit purée).
-        const strong = best[0] && words(item).every((t) => best[0].offer._words.name.slice(0, 2).some((w) => w.startsWith(t.slice(0, Math.max(3, t.length - 2)))));
-        return { item, byStore, match: best.length ? (strong ? "good" : "check") : "none" };
+        for (const m of best) byStore[m.offer.store] ??= m;
+        return { item, byStore };
       });
 
       const split = { total: 0, stores: {}, notFound: [] };
-      for (const { item, byStore, match } of perItem) {
-        const cheapest = Object.values(byStore).sort((a, b) => a.price - b.price)[0];
-        if (!cheapest) {
+      for (const { item, byStore } of perItem) {
+        const pick = Object.values(byStore).sort((a, b) => (a.match === "good" ? 0 : 1) - (b.match === "good" ? 0 : 1) || a.offer.price - b.offer.price)[0];
+        if (!pick) {
           split.notFound.push(item);
           continue;
         }
-        split.total += cheapest.price;
-        (split.stores[cheapest.store] ??= []).push({ item, match, ...publicOffer(cheapest) });
+        split.total += pick.offer.price;
+        (split.stores[pick.offer.store] ??= []).push({ item, match: pick.match, ...publicOffer(pick.offer) });
       }
       split.total = Math.round(split.total * 100) / 100;
 
@@ -242,9 +245,9 @@ export function createServer() {
           return {
             store: STORE_NAMES[s],
             covers: `${found.length} of ${items.length}`,
-            total: Math.round(found.reduce((n, p) => n + p.byStore[s].price, 0) * 100) / 100,
+            total: Math.round(found.reduce((n, p) => n + p.byStore[s].offer.price, 0) * 100) / 100,
             missing: perItem.filter((p) => !p.byStore[s]).map((p) => p.item),
-            offers: found.map((p) => ({ item: p.item, ...publicOffer(p.byStore[s]) })),
+            offers: found.map((p) => ({ item: p.item, match: p.byStore[s].match, ...publicOffer(p.byStore[s].offer) })),
           };
         })
         .sort((a, b) => b.offers.length - a.offers.length || a.total - b.total);
