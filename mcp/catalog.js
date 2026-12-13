@@ -145,12 +145,22 @@ function parseDiscount(s) {
 
 const NUM = (s) => Number(String(s).replace(",", "."));
 const UNITS = { g: ["kg", 0.001], г: ["kg", 0.001], гр: ["kg", 0.001], kg: ["kg", 1], кг: ["kg", 1], ml: ["l", 0.001], мл: ["l", 0.001], l: ["l", 1], л: ["l", 1] };
+const LIMIT = /(?:до\s*)?\d+(?:[.,]\d+)?\s*(?:кг|kg|бр\.?)\s*на покупка/giu;
 const QTY = /(?:(\d+)\s*[xх×]\s*)?(\d+(?:[.,]\d+)?)(?:\s*[-–]\s*\d+(?:[.,]\d+)?)?\s*(kg|кг|гр|g|г|ml|мл|l|л)(?![\p{L}])/iu;
 
 /** Price per kg or per litre, when the pack size is known (ranges like "80-100 г" use the smaller size). */
 export function unitPrice(p) {
   if (p.price == null) return null;
-  const text = `${p.quantity || ""} ${p.description || ""}`;
+  // Lidl "Цена за kg" with no amount after it: the price itself is per kg; "≈ 1.2 kg/опаковка" is only
+  // the rough pack weight. ("Цена за 1 kg – 1.40 €" is a printed unit price and is handled below.)
+  if (/цена за kg(?!\s*[–-]?\s*\d)/i.test(p.description || "")) return { value: p.price, per: "kg" };
+  // Kaufland purchase limits ("до 5 кг на покупка") are not the pack size; neither is a quantity read from one.
+  const limited = /на покупка/i.test(`${p.name || ""} ${p.quantity || ""}`);
+  const text = `${limited ? "" : p.quantity || ""} ${p.description || ""}`.replace(LIMIT, " ");
+  // Kaufland prints "кг" on its own after loose products ("Банани кг"): sold by weight.
+  if (limited || /(?:^|\s)кг(?:\s|$)/i.test(p.name || "")) {
+    if (!text.match(QTY)) return { value: p.price, per: "kg" };
+  }
   const m = /^\s*до\s/i.test(p.quantity || "") ? null : text.match(QTY); // "до 250 г" is a capacity, not the pack
   if (m) {
     const [unit, factor] = UNITS[m[3].toLowerCase()];
@@ -217,6 +227,9 @@ function stemHit(w, [st, full]) {
   if (!w.startsWith(st)) return false;
   const a = w[st.length];
   const b = full[st.length];
+  // When the query word ends at the stem ("лук"), there is no letter to compare: the full-word rule in hit()
+  // already covers its forms, so a longer word ("луканка") is a different word.
+  if (b === undefined) return a === undefined;
   return a === undefined || a === b || (VOWEL.test(a) && VOWEL.test(b));
 }
 
