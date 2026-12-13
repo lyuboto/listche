@@ -204,11 +204,20 @@ function stem(token) {
   return token;
 }
 
+// [stem, full form] pairs for the token and its transliteration.
 function variants(token) {
-  const out = new Set([stem(token)]);
   const t = translit(token);
-  if (t && t.length >= 3) out.add(stem(t));
-  return [...out];
+  return [token, t && t.length >= 3 ? t : null].filter(Boolean).map((v) => [stem(v), v]);
+}
+
+const VOWEL = /[аеиоуъюяaeiouy]/;
+// A stem match counts only when the word goes on like an ending of the same word: "маслени" for "масло"
+// (е for о), not "протектор" for "протеин" (к for и).
+function stemHit(w, [st, full]) {
+  if (!w.startsWith(st)) return false;
+  const a = w[st.length];
+  const b = full[st.length];
+  return a === undefined || a === b || (VOWEL.test(a) && VOWEL.test(b));
 }
 
 // 2: the word is the query word or a form of it ("масло" → "маслото"); 1: only the stem matches ("маслени").
@@ -217,7 +226,7 @@ function hit(list, token) {
   const stems = variants(token);
   let best = 0;
   list.forEach((w, i) => {
-    const s = full.some((v) => w.startsWith(v) && w.length - v.length <= 3) ? 2 : stems.some((v) => w.startsWith(v)) ? 1 : 0;
+    const s = full.some((v) => w.startsWith(v) && w.length - v.length <= 3) ? 2 : stems.some((v) => stemHit(w, v)) ? 1 : 0;
     if (s) best = Math.max(best, s + (i === 0 ? 0.5 : 0));
   });
   return best;
