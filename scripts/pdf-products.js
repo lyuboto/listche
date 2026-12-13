@@ -193,8 +193,14 @@ function pageProducts(items, images) {
       // Footnotes printed under a name start with "*" ("* Цената не включва амбалаж"): cut them off.
       // Words hyphenated across lines ("съдо-" + "миялна") are joined back.
       const name = nameLines.map((l) => l.str).join(" ").replace(/\s+\*.*$/, "").replace(/(\p{L})- (\p{Ll})/gu, "$1$2").replace(/\s+/g, " ").trim() || brand;
-      const oldPrice = p.small.find((it) => PRICE.test(it.str) && num(it.str) > num(p.anchor.str));
       const discount = p.small.find((it) => DISCOUNT.test(it.str));
+      // The old price is a bigger price nearby; when a discount is printed, the one that fits it: a
+      // neighbouring offer's price table ("4 части 56.19") can sit next to this offer's own old price.
+      const price = num(p.anchor.str);
+      const pct = discount && Number(discount.str.match(/\d+/)[0]);
+      const olds = p.small.filter((it) => PRICE.test(it.str) && num(it.str) > price);
+      const fits = (it) => Math.abs(Math.round((1 - price / num(it.str)) * 100) - pct) <= 2;
+      const oldPrice = (pct && olds.find(fits)) || olds[0];
       let box = p.text;
       for (const img of p.images) box = union(box, img);
       return {
