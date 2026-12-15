@@ -2,7 +2,8 @@
 // publishes for blind and partially sighted readers (linked from billa.bg/promocii).
 // It lists every offer in leaflet order but not where it sits on the page, so the OCR tap areas
 // (billa-ocr.js) are matched to these offers by name, pack size and page order.
-import { get, today } from "./lib.js";
+import path from "node:path";
+import { CACHE, get, readJson, today, writeJson } from "./lib.js";
 import { applyTags } from "./billa-tags.js";
 
 const SITE = "https://ssbbilla.site";
@@ -19,42 +20,76 @@ const clean = (s) => s.replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(
 const capitalise = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const euro = (s) => (s == null ? null : Number(String(s).replace(",", ".")));
 
-/** Every text page on the site that has offers: [{ url, start, end, offers }]. Fetched once per run. */
+/**
+ * Every text page on the site that has offers: [{ url, start, end, offers }]. Fetched once per run.
+ * The site doesn't always answer (CI runs have failed to load it), so every page read is kept in
+ * cache/billa-text.json, and a page that can't be loaded comes from there instead. `textFailed`
+ * says that the site failed and nothing was saved to take its place.
+ */
 let pagesPromise = null;
-// A page that can't be loaded is skipped, but said so: a silent failure looks like "no text yet".
+export let textFailed = false;
+const CACHE_FILE = path.join(CACHE, "billa-text.json");
+
+// A page that can't be loaded is said so: a silent failure looks like "no text version yet".
+// `null` means it failed; a missing page (404) is just empty.
 const load = (url) =>
-  get(url).catch((err) => {
+  get(url, { retries: 5 }).catch((err) => {
     console.warn(`  Billa text version: ${err.message}${err.cause ? ` (${err.cause.code || err.cause.message})` : ""}`);
-    return "";
+    return /HTTP 404/.test(err.message) ? "" : null;
   });
+
 export function billaTextPages() {
   pagesPromise ??= (async () => {
     const urls = new Set(SEEDS);
     const htmls = new Map();
+    let failed = false;
     for (const url of SEEDS) {
       const html = await load(url);
       htmls.set(url, html);
-      for (const m of html.matchAll(/href="(https:\/\/ssbbilla\.site\/catalog\/[a-z0-9-]+)"/gi)) urls.add(m[1]);
+      for (const m of (html ?? "").matchAll(/href="(https:\/\/ssbbilla\.site\/catalog\/[a-z0-9-]+)"/gi)) urls.add(m[1]);
     }
     const pages = [];
     for (const url of urls) {
       const html = htmls.has(url) ? htmls.get(url) : await load(url);
-      const valid = html.match(/Валидност:?[^<]*?(\d{2})\.(\d{2})\.[^<]*?(\d{2})\.(\d{2})\.(\d{4})/);
-      const offers = [];
-      for (const block of html.split('<div class="product">').slice(1)) {
-        const text = clean(block.match(/class="actualProduct"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "");
-        const prices = [...block.matchAll(/class="price">([^<]*)</g)].map((m) => clean(m[1]));
-        const offer = parseOffer(text, prices);
-        if (offer) offers.push(offer);
+      if (html == null) {
+        failed = true;
+        continue;
       }
-      if (!valid || !offers.length) continue;
-      const [, d1, m1, d2, m2, y] = valid;
-      const y1 = Number(m1) > Number(m2) ? Number(y) - 1 : Number(y);
-      pages.push({ url, start: `${y1}-${m1}-${d1}`, end: `${y}-${m2}-${d2}`, offers });
+      const page = parsePage(url, html);
+      if (page) pages.push(page);
     }
+    // Pages read before (still valid) fill in what this run couldn't load.
+    const cached = ((await readJson(CACHE_FILE, [])) || []).filter((p) => p.end >= today());
+    const key = (p) => `${p.url} ${p.end}`;
+    if (failed) {
+      const have = new Set(pages.map(key));
+      const extra = cached.filter((p) => !have.has(key(p)));
+      if (extra.length) console.warn(`  Billa text version: using ${extra.length} page(s) saved by an earlier run`);
+      pages.push(...extra);
+      // A leaflet that had a text version is in the saved pages, so with them a leaflet missing
+      // one never had it (some catalogues don't). Without them, nothing can tell.
+      textFailed = !cached.length;
+    }
+    const fresh = new Set(pages.map(key));
+    await writeJson(CACHE_FILE, [...pages, ...cached.filter((p) => !fresh.has(key(p)))]);
     return pages;
   })();
   return pagesPromise;
+}
+
+function parsePage(url, html) {
+  const valid = html.match(/Валидност:?[^<]*?(\d{2})\.(\d{2})\.[^<]*?(\d{2})\.(\d{2})\.(\d{4})/);
+  const offers = [];
+  for (const block of html.split('<div class="product">').slice(1)) {
+    const text = clean(block.match(/class="actualProduct"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "");
+    const prices = [...block.matchAll(/class="price">([^<]*)</g)].map((m) => clean(m[1]));
+    const offer = parseOffer(text, prices);
+    if (offer) offers.push(offer);
+  }
+  if (!valid || !offers.length) return null;
+  const [, d1, m1, d2, m2, y] = valid;
+  const y1 = Number(m1) > Number(m2) ? Number(y) - 1 : Number(y);
+  return { url, start: `${y1}-${m1}-${d1}`, end: `${y}-${m2}-${d2}`, offers };
 }
 
 /**

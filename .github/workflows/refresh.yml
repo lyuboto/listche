@@ -54,7 +54,7 @@ jobs:
       - if: steps.data.outputs.cache-matched-key == ''
         run: npm ci
       # Billa OCR takes a few minutes; its results (names and price tags) are cached per page
-      # (leaflets change weekly).
+      # (leaflets change weekly). The text version is kept too, for runs where its site doesn't answer.
       - if: steps.data.outputs.cache-matched-key == ''
         uses: actions/cache@v4
         with:
@@ -62,6 +62,7 @@ jobs:
             cache/ocr
             cache/tags
             cache/tessdata
+            cache/billa-text.json
           key: ocr-${{ github.run_id }}
           restore-keys: ocr-
       - if: steps.data.outputs.cache-matched-key == ''

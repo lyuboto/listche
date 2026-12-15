@@ -6,7 +6,7 @@ import path from "node:path";
 import { CACHE, DATA, exists, get, pool, readJson, today, writeJson } from "./lib.js";
 import { createOcr, linesToProducts, ocrLines, vocabulary } from "./billa-ocr.js";
 import { addNameText, createDigitOcr, readTags } from "./billa-tags.js";
-import { applyBillaText } from "./billa-text.js";
+import { applyBillaText, textFailed } from "./billa-text.js";
 import { extractProducts } from "./pdf-products.js";
 import { STORES } from "./sources.js";
 // Billa price tag cache format; bump when readTags finds more, so cached pages are read again.
@@ -103,7 +103,12 @@ for (const [store, discover] of Object.entries(STORES)) {
             const n = more.reduce((k, l) => k + l.length, 0);
             console.log(`  ${text.matched} matched by name + ${text.tagged} by price tag, of ${text.offers} offers in the text version (${text.url}); ${n} more listed by leaflet order without a tap area`);
           }
-          else console.warn("  no text version for this leaflet yet: OCR names only");
+          else if (textFailed) {
+            // Billa's text site didn't answer: publishing now would replace a priced leaflet with
+            // OCR guesses. Fail the run instead, so the site keeps its last good version.
+            console.error("  text version could not be loaded: leaflet would have no prices");
+            if (!failed.includes(store)) failed.push(store);
+          } else console.warn("  no text version for this leaflet yet: OCR names only");
         } catch (err) {
           console.warn(`  text version failed: ${err.message}`);
         }
