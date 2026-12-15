@@ -15,7 +15,9 @@ import { growUp, QUANTITY } from "./pdf-products.js";
 import { GROCERY_WORDS } from "./words.js";
 
 const INFO = /ц[еeo]н[аaоo]|^ц[еeoс]н|отст|omcm|o[тm]c[тm]|billa ?card|€/i;
-const NOISE = /^(мултипак|супер|цена|card|с? ?billa|ново|\d+ ?\+ ?\d+|-?\d+ ?%)$/i;
+const NOISE = /^(мултипак|супер|цена|card|с ?billa|ново|\d+ ?\+ ?\d+|-?\d+ ?%)$/i;
+// Billa's pack-size font makes "г" look like "2": "250 г" is read as "2502" or "250 2".
+const fixGrams = (s) => s.replace(/^(\d{2,3}) ?2$/, "$1 г");
 const height = (l) => l.box[3] - l.box[1];
 const isCaps = (s) => /\p{L}/u.test(s) && s === s.toUpperCase();
 const letters = (s) => (s.match(/\p{L}/gu) || []).length;
@@ -81,7 +83,7 @@ export async function ocrLines(worker, file) {
 
 /** The offers on one page, from its OCR lines. */
 export function linesToProducts(lines, vocab) {
-  return blocksToProducts(groupBlocks(dedupe(lines.map((l) => ({ ...l, box: [...l.box] })))), vocab);
+  return blocksToProducts(groupBlocks(dedupe(lines.map((l) => ({ ...l, str: fixGrams(l.str), box: [...l.box] })))), vocab);
 }
 
 // The two passes can read the same line; keep the more confident reading.

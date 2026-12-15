@@ -190,6 +190,8 @@ function near(a, b) {
   if (a === b) return true;
   // OCR often drops or garbles the last letter: "lacm" ~ "lacmi", "жълт" ~ "жълти".
   if (Math.min(a.length, b.length) >= 4 && (a.startsWith(b) || b.startsWith(a)) && Math.abs(a.length - b.length) <= 2) return true;
+  // A word cut at the end of a line ("адапти" ~ "адаптирано", "разтвор" ~ "разтворима").
+  if (Math.min(a.length, b.length) >= 6 && (a.startsWith(b) || b.startsWith(a))) return true;
   if (Math.min(a.length, b.length) < 5 || Math.abs(a.length - b.length) > 1) return false;
   let d = 0;
   for (let i = 0, j = 0; i < a.length || j < b.length; ) {
