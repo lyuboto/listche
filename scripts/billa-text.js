@@ -21,18 +21,24 @@ const euro = (s) => (s == null ? null : Number(String(s).replace(",", ".")));
 
 /** Every text page on the site that has offers: [{ url, start, end, offers }]. Fetched once per run. */
 let pagesPromise = null;
+// A page that can't be loaded is skipped, but said so: a silent failure looks like "no text yet".
+const load = (url) =>
+  get(url).catch((err) => {
+    console.warn(`  Billa text version: ${err.message}${err.cause ? ` (${err.cause.code || err.cause.message})` : ""}`);
+    return "";
+  });
 export function billaTextPages() {
   pagesPromise ??= (async () => {
     const urls = new Set(SEEDS);
     const htmls = new Map();
     for (const url of SEEDS) {
-      const html = await get(url).catch(() => "");
+      const html = await load(url);
       htmls.set(url, html);
       for (const m of html.matchAll(/href="(https:\/\/ssbbilla\.site\/catalog\/[a-z0-9-]+)"/gi)) urls.add(m[1]);
     }
     const pages = [];
     for (const url of urls) {
-      const html = htmls.has(url) ? htmls.get(url) : await get(url).catch(() => "");
+      const html = htmls.has(url) ? htmls.get(url) : await load(url);
       const valid = html.match(/Валидност:?[^<]*?(\d{2})\.(\d{2})\.[^<]*?(\d{2})\.(\d{2})\.(\d{4})/);
       const offers = [];
       for (const block of html.split('<div class="product">').slice(1)) {
