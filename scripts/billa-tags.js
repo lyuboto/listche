@@ -59,7 +59,60 @@ export async function findTags(file) {
     const pc = (v, of) => (v / of) * 100;
     tags.push({ label: [pc(x0, W), pc(y0, H), pc(x1, W), pc(y1, H)], price: [pc(x0, W), pc(y1, H), pc(x1, W), pc(bottom, H)] });
   }
-  return tags;
+  return [...tags, ...plainPrices(red, px, W, H, tags)];
+}
+
+/**
+ * Prices without a red label (offers with no discount: own brands, non-food, "Сега в Billa"):
+ * big red digits with raised cents, on white all around them. `label` is null for these.
+ */
+function plainPrices(red, px, W, H, labelled) {
+  const pieces = components(red, W, H).filter((c) => c[4] > 8);
+  // Whole-euro digits: tall, condensed, fairly solid red glyphs.
+  const digits = pieces
+    .filter(([x0, y0, x1, y1, n]) => {
+      const [w, h] = [x1 - x0, y1 - y0];
+      return h >= W * 0.035 && h <= W * 0.13 && w <= h * 0.9 && w >= h * 0.2 && n / (w * h) > 0.3;
+    })
+    .sort((a, b) => a[0] - b[0]);
+  const grow = (box, c) => [Math.min(box[0], c[0]), Math.min(box[1], c[1]), Math.max(box[2], c[2]), Math.max(box[3], c[3])];
+  const pc = (b) => [(b[0] / W) * 100, (b[1] / H) * 100, (b[2] / W) * 100, (b[3] / H) * 100];
+  const used = new Set();
+  const out = [];
+  for (const d of digits) {
+    if (used.has(d)) continue;
+    used.add(d);
+    const h = d[3] - d[1];
+    let box = d.slice(0, 4);
+    // More euro digits of the same size right next to it.
+    for (const o of digits)
+      if (!used.has(o) && o[0] >= box[0] && o[0] - box[2] < h * 0.3 && Math.abs(o[1] - box[1]) < h * 0.2 && Math.abs(o[3] - box[3]) < h * 0.2) {
+        box = grow(box, o);
+        used.add(o);
+      }
+    // The raised cents and "€": smaller pieces right after, near the top.
+    const euroRight = box[2];
+    for (const o of pieces) {
+      const oh = o[3] - o[1];
+      if (o[0] >= euroRight - 2 && o[0] - box[2] < h * 0.4 && oh < h * 0.75 && oh > h * 0.2 && o[1] >= box[1] - h * 0.15 && o[1] < box[1] + h * 0.3) box = grow(box, o);
+    }
+    if (box[2] - euroRight < h * 0.3) continue; // no cents: not a price
+    // The price box: white all around the digits.
+    const m = Math.round(h * 0.25);
+    let ring = 0;
+    let light = 0;
+    for (let y = Math.max(0, box[1] - m); y < Math.min(H, box[3] + m); y++)
+      for (let x = Math.max(0, box[0] - m); x < Math.min(W, box[2] + m); x++) {
+        if (x >= box[0] && x < box[2] && y >= box[1] && y < box[3]) continue;
+        ring++;
+        if (isLight(...px(x, y))) light++;
+      }
+    if (!ring || light / ring < 0.6) continue;
+    const price = pc([box[0] - m, box[1] - m, box[2] + m, box[3] + m]);
+    if (labelled.some((t) => overlaps(t.price, price) || overlaps(t.label, price))) continue;
+    out.push({ label: null, price: price.map((v) => Math.max(0, Math.min(100, v))) });
+  }
+  return out;
 }
 
 /** Connected pieces of a 0/1 mask: [x0, y0, x1, y1, pixels] with exclusive x1, y1. */
@@ -238,14 +291,17 @@ export async function readTags(worker, file) {
   if (!tags.length) return [];
   const meta = await sharp(file).metadata();
   for (const tag of tags) {
-    const label = await mask(file, meta, tag.label, (r, g, b) => Math.min(r, g, b) > 170);
-    await worker.setParameters({ tessedit_char_whitelist: "0123456789%-", tessedit_pageseg_mode: "11" });
-    const pct = (await worker.recognize(await png(label, [0, 0, label.w, label.h]))).data.text.replace(/\D/g, "");
-    tag.discount = /^\d{1,2}$/.test(pct) && Number(pct) > 0 ? `-${pct}%` : null;
+    tag.discount = null;
+    if (tag.label) {
+      const label = await mask(file, meta, tag.label, (r, g, b) => Math.min(r, g, b) > 170);
+      await worker.setParameters({ tessedit_char_whitelist: "0123456789%-", tessedit_pageseg_mode: "11" });
+      const pct = (await worker.recognize(await png(label, [0, 0, label.w, label.h]))).data.text.replace(/\D/g, "");
+      if (/^\d{1,2}$/.test(pct) && Number(pct) > 0) tag.discount = `-${pct}%`;
+    }
     // Red digits only: the crossed-out old price under the price is dark grey.
     const price = await mask(file, meta, tag.price, (r, g, b) => r > 140 && g < 110 && b < 110);
     tag.digits = await priceDigits(worker, price);
-    tag.label = round(tag.label);
+    if (tag.label) tag.label = round(tag.label);
     tag.price = round(tag.price);
   }
   return tags;
@@ -353,6 +409,9 @@ export function applyTags(perPage, tagsPerPage, offers, offerOf) {
   for (const pass of [1, 2]) {
     for (const t of all) {
       if (t.done || t.amount == null) continue;
+      // A plain price has no discount to confirm it, so a misread digit could fit an offer
+      // anywhere in the leaflet: only look near its page.
+      if (pass === 1 && !t.label) continue;
       const [from, to] = pass === 1 ? [0, offers.length - 1] : [bound(t.page, -1), bound(t.page, 1)];
       const cands = [];
       for (let i = from; i <= to; i++) if (fits(t, offers[i]) && (!offerOf.has(i) || offerOf.get(i).page === t.page)) cands.push(i);
@@ -411,5 +470,8 @@ export function applyTags(perPage, tagsPerPage, offers, offerOf) {
   return added;
 }
 
-const union = (...boxes) => [Math.min(...boxes.map((b) => b[0])), Math.min(...boxes.map((b) => b[1])), Math.max(...boxes.map((b) => b[2])), Math.max(...boxes.map((b) => b[3]))];
+const union = (...all) => {
+  const boxes = all.filter(Boolean); // plain prices have no label
+  return [Math.min(...boxes.map((b) => b[0])), Math.min(...boxes.map((b) => b[1])), Math.max(...boxes.map((b) => b[2])), Math.max(...boxes.map((b) => b[3]))];
+};
 const overlaps = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];

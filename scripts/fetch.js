@@ -9,6 +9,8 @@ import { createDigitOcr, readTags } from "./billa-tags.js";
 import { applyBillaText } from "./billa-text.js";
 import { extractProducts } from "./pdf-products.js";
 import { STORES } from "./sources.js";
+// Billa price tag cache format; bump when readTags finds more, so cached pages are read again.
+const TAGS_VERSION = 2; // 2: also prices without a red discount label
 
 const args = process.argv.slice(2);
 const only = args.includes("--store") ? args[args.indexOf("--store") + 1] : null;
@@ -192,7 +194,10 @@ async function ocrBrochure(b, dir, ext) {
 async function tagBrochure(b, dir, ext) {
   const cacheDir = path.join(CACHE, "tags");
   await fs.mkdir(cacheDir, { recursive: true });
-  const tags = await Promise.all(b.pages.map(async (p) => readJson(path.join(cacheDir, `${p.key}.json`))));
+  const tags = await Promise.all(b.pages.map(async (p) => {
+    const cached = await readJson(path.join(cacheDir, `${p.key}.json`));
+    return cached?.v === TAGS_VERSION ? cached.tags : null;
+  }));
   const todo = b.pages.map((_, i) => i).filter((i) => !tags[i]);
   if (todo.length) {
     const worker = await createDigitOcr(path.join(CACHE, "tessdata"));
@@ -200,7 +205,7 @@ async function tagBrochure(b, dir, ext) {
       for (const i of todo) {
         const p = b.pages[i];
         tags[i] = await readTags(worker, path.join(dir, `${p.n}.${ext}`));
-        await writeJson(path.join(cacheDir, `${p.key}.json`), tags[i]);
+        await writeJson(path.join(cacheDir, `${p.key}.json`), { v: TAGS_VERSION, tags: tags[i] });
       }
     } finally {
       await worker.terminate();
