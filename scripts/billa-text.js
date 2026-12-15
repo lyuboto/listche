@@ -85,7 +85,7 @@ export async function applyBillaText(b, perPage, tagsPerPage = []) {
     b.start = page.start;
     b.end = page.end;
   }
-  const tagged = applyTags(perPage, tagsPerPage, page.offers, offerOf);
+  const tagged = applyTags(perPage, tagsPerPage, page.offers, offerOf, (text, offer) => score({ name: text }, offer));
   const unplaced = locateRest(page.offers, offerOf, perPage.length);
   if (process.env.BILLA_ORDER_CHECK) orderCheck(page.offers, offerOf);
   return { matched, tagged, offers: page.offers.length, url: page.url, unplaced };

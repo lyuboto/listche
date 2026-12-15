@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { CACHE, DATA, exists, get, pool, readJson, today, writeJson } from "./lib.js";
 import { createOcr, linesToProducts, ocrLines, vocabulary } from "./billa-ocr.js";
-import { createDigitOcr, readTags } from "./billa-tags.js";
+import { addNameText, createDigitOcr, readTags } from "./billa-tags.js";
 import { applyBillaText } from "./billa-text.js";
 import { extractProducts } from "./pdf-products.js";
 import { STORES } from "./sources.js";
@@ -83,11 +83,13 @@ for (const [store, discover] of Object.entries(STORES)) {
     // Picture-only leaflets (Billa): read the offers' names with OCR.
     if (b.ocr) {
       try {
-        perPage = await ocrBrochure(b, dir, ext);
+        const ocr = await ocrBrochure(b, dir, ext);
+        perPage = ocr.products;
         console.log(`  ${perPage.reduce((n, p) => n + p.length, 0)} products read with OCR`);
         let tags = [];
         try {
           tags = await tagBrochure(b, dir, ext);
+          addNameText(tags, ocr.lines);
           console.log(`  ${tags.reduce((n, t) => n + t.length, 0)} price tags found`);
         } catch (err) {
           console.warn(`  price tags failed: ${err.message}`);
@@ -187,7 +189,7 @@ async function ocrBrochure(b, dir, ext) {
     if (process.stdout.isTTY) process.stdout.write("\n");
     await Promise.all(workers.map((w) => w.terminate()));
   }
-  return lines.map((l) => linesToProducts(l, vocab));
+  return { lines, products: lines.map((l) => linesToProducts(l, vocab)) };
 }
 
 // Billa's price tags per page (billa-tags.js), cached per page like the OCR lines.

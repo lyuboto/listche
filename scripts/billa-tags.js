@@ -309,6 +309,21 @@ export async function readTags(worker, file) {
 
 // ---------- reading prices and matching tags to offers ----------
 
+/**
+ * The OCR text of the name printed next to each tag, as `tag.text` (one list of tags and one of
+ * OCR lines per page). Billa prints the name to the left of the price box, ending at about its
+ * bottom ("СЕГА В BILLA" ribbon included).
+ */
+export function addNameText(tagsPerPage, linesPerPage) {
+  tagsPerPage.forEach((tags, page) => {
+    for (const t of tags || []) {
+      const [x0, y0, , y1] = t.price;
+      const near = (linesPerPage[page] || []).filter((l) => l.box[0] >= x0 - 34 && l.box[0] < x0 - 1 && l.box[1] >= y0 - 2 && l.box[1] < y1 + 6);
+      t.text = near.map((l) => l.str).join(" ") || null;
+    }
+  });
+}
+
 const digitsOfPrice = (price) => price.toFixed(2).replace(".", "");
 const diff = (a, b) => {
   let d = 0;
@@ -353,9 +368,33 @@ function readDigit(d, samples) {
   return best != null && bestD < GW * GH * 0.25 ? best : d.guess;
 }
 
+/**
+ * Drops learnt shapes that look like another digit: most of their 7 closest shapes are nearly the
+ * same and learnt as a different digit. Such a shape came from a tag whose discount and a digit or
+ * two happened to fit the wrong offer (a 4,69 € tag learnt as 1,09 €), and would misread every
+ * such digit after.
+ */
+function dropMislearnt(samples) {
+  const all = Object.entries(samples).flatMap(([digit, shapes]) => shapes.map((shape) => ({ digit, shape })));
+  const bad = new Set();
+  for (const s of all) {
+    const closest = all
+      .filter((o) => o !== s)
+      .map((o) => [diff(o.shape, s.shape), o.digit])
+      .sort((a, b) => a[0] - b[0])
+      .slice(0, 7);
+    // Only near-identical shapes count: a digit seen a few times has other digits as its closest
+    // shapes too, but not this close.
+    const same = closest.filter(([dist, digit]) => digit !== s.digit && dist < GW * GH * 0.06);
+    if (same.length >= 5) bad.add(s);
+  }
+  for (const s of bad) samples[s.digit].splice(samples[s.digit].indexOf(s.shape), 1);
+}
+
 /** Fills in `amount` (the price) on every tag that has readable digits. */
 export function readPrices(tags, offers) {
   const samples = learnDigits(tags, offers);
+  dropMislearnt(samples);
   const read = (t) => {
     const text = `${t.digits.euros.map((d) => readDigit(d, samples)).join("")}.${t.digits.cents.map((d) => readDigit(d, samples)).join("")}`;
     return /^\d+\.\d\d$/.test(text) ? Number(text) : null;
@@ -376,6 +415,7 @@ export function readPrices(tags, offers) {
     }
     if (!more) break;
   }
+  dropMislearnt(samples);
   for (const t of tags) if (t.digits) t.amount = read(t);
   return Object.keys(samples).length;
 }
@@ -388,7 +428,7 @@ export function readPrices(tags, offers) {
  * product's tap area are dropped (the same offer with an unreadable name).
  * Returns the number of products added.
  */
-export function applyTags(perPage, tagsPerPage, offers, offerOf) {
+export function applyTags(perPage, tagsPerPage, offers, offerOf, nameScore = null) {
   const all = tagsPerPage.flatMap((tags, page) => (tags || []).map((t) => ({ ...t, page })));
   readPrices(all, offers);
   // Leaflet order: page n's offers come after earlier pages' offers.
@@ -406,19 +446,32 @@ export function applyTags(perPage, tagsPerPage, offers, offerOf) {
   let added = 0;
   const fresh = [];
   // Pass 1: tags that fit one offer in the whole leaflet; pass 2: one offer within the page's window.
-  for (const pass of [1, 2]) {
+  // Pass 2 repeats: each tag it places takes an offer out of the running for the others.
+  for (let pass = 1, progress = true; pass === 1 || progress; pass++) {
+    progress = false;
     for (const t of all) {
       if (t.done || t.amount == null) continue;
       // A plain price has no discount to confirm it, so a misread digit could fit an offer
       // anywhere in the leaflet: only look near its page.
       if (pass === 1 && !t.label) continue;
       const [from, to] = pass === 1 ? [0, offers.length - 1] : [bound(t.page, -1), bound(t.page, 1)];
-      const cands = [];
-      for (let i = from; i <= to; i++) if (fits(t, offers[i]) && (!offerOf.has(i) || offerOf.get(i).page === t.page)) cands.push(i);
+      let cands = [];
+      for (let i = from; i <= to; i++) {
+        const owner = offerOf.get(i);
+        // An offer that has its tag already, or that sits on another page, is out.
+        if (fits(t, offers[i]) && (!owner || (owner.page === t.page && !owner.product.tagged && beside(owner.product, t)))) cands.push(i);
+      }
+      // Several offers with this price (0,99 € party items): the one named next to the tag.
+      if (new Set(cands.map((i) => offers[i].full)).size > 1 && t.text && nameScore) {
+        const scored = cands.map((i) => ({ i, s: nameScore(t.text, offers[i]) })).sort((a, b) => b.s - a.s);
+        const runnerUp = scored.find((c) => offers[c.i].full !== offers[scored[0].i].full);
+        if (scored[0].s >= 0.5 && scored[0].s - (runnerUp?.s ?? 0) >= 0.25) cands = cands.filter((i) => offers[i].full === offers[scored[0].i].full);
+      }
       // The same offer listed twice (the text version repeats some) still means one product.
       if (new Set(cands.map((i) => offers[i].full)).size !== 1) continue;
       const i = cands.find((k) => offerOf.has(k)) ?? cands[0];
       t.done = true;
+      progress = true;
       const owner = offerOf.get(i);
       if (owner) {
         // The name OCR found this offer already: its tap area now takes in the tag too.
@@ -470,6 +523,12 @@ export function applyTags(perPage, tagsPerPage, offers, offerOf) {
   return added;
 }
 
+// A tag belongs to a name found by OCR only when it is printed next to it: the price box is right
+// of the name (within about a column) and its bottom is level with the name's.
+const beside = (product, t) => {
+  const name = product.core || product.box;
+  return t.price[0] > name[0] - 3 && t.price[0] < name[0] + 40 && Math.abs(t.price[3] - name[3]) < 12;
+};
 const union = (...all) => {
   const boxes = all.filter(Boolean); // plain prices have no label
   return [Math.min(...boxes.map((b) => b[0])), Math.min(...boxes.map((b) => b[1])), Math.max(...boxes.map((b) => b[2])), Math.max(...boxes.map((b) => b[3]))];
