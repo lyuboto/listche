@@ -33,7 +33,7 @@ export function billaTextPages() {
     const pages = [];
     for (const url of urls) {
       const html = htmls.has(url) ? htmls.get(url) : await get(url).catch(() => "");
-      const valid = html.match(/Валидност:[^<]*?(\d{2})\.(\d{2})\.[^<]*?(\d{2})\.(\d{2})\.(\d{4})/);
+      const valid = html.match(/Валидност:?[^<]*?(\d{2})\.(\d{2})\.[^<]*?(\d{2})\.(\d{2})\.(\d{4})/);
       const offers = [];
       for (const block of html.split('<div class="product">').slice(1)) {
         const text = clean(block.match(/class="actualProduct"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "");
