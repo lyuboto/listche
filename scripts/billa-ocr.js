@@ -100,17 +100,23 @@ function overlap(a, b) {
   return (w * h) / Math.min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]));
 }
 
-// Left-aligned lines stacked closely on top of each other form one block.
+// Lines stacked closely on top of each other, aligned on the left or (names printed left of a
+// photo) on the right, form one block.
 function groupBlocks(lines) {
   lines.sort((a, b) => a.box[1] - b.box[1]);
   const blocks = [];
   for (const l of lines) {
     const h = l.box[3] - l.box[1];
-    const block = blocks.find((b) => {
+    const below = (b) => {
       const last = b.at(-1);
       const gap = l.box[1] - last.box[3];
-      return Math.abs(l.box[0] - last.box[0]) < 1.2 && gap > -h / 2 && gap < Math.max(h, last.box[3] - last.box[1]) * 1.3;
-    });
+      return gap > -h / 2 && gap < Math.max(h, last.box[3] - last.box[1]) * 1.3;
+    };
+    // Right-aligned lines must also overlap mostly, or text beside a block would join it.
+    const overlapX = (a, b) => (Math.min(a[2], b[2]) - Math.max(a[0], b[0])) / Math.min(a[2] - a[0], b[2] - b[0]);
+    const block =
+      blocks.find((b) => below(b) && Math.abs(l.box[0] - b.at(-1).box[0]) < 1.2) ??
+      blocks.find((b) => below(b) && Math.abs(l.box[2] - b.at(-1).box[2]) < 1.2 && overlapX(l.box, b.at(-1).box) > 0.5);
     if (block) block.push(l);
     else blocks.push([l]);
   }

@@ -222,8 +222,11 @@ function parseOffer(text, prices) {
 
 // ---------- matching OCR products to offers ----------
 const LAT = { a: "а", b: "в", c: "с", e: "е", h: "н", k: "к", m: "м", o: "о", p: "р", t: "т", x: "х", y: "у" };
-const STOP = new Set(["цена", "отстъпка", "без", "оферта", "мултипак", "супер", "сега", "само", "billa", "card", "произход", "българия", "опаковка", "от"]);
 const norm = (w) => [...w.toLowerCase()].map((c) => LAT[c] ?? c).join("");
+// Normalised like the tokens. "Billa" is no stop word: it tells own-brand offers (Billa Бри) from
+// others (Gran D'oro Сирене Бри); score() just won't match on brand words alone.
+const STOP = new Set(["цена", "отстъпка", "без", "оферта", "мултипак", "супер", "сега", "само", "card", "произход", "българия", "опаковка", "от"].map(norm));
+const OWN = new Set(["billa", "premium", "clever"].map(norm)); // Billa's own brands
 const tokens = (s) => [...new Set((s.match(/[\p{L}]{3,}/gu) || []).map(norm).filter((w) => !STOP.has(w)))];
 const numbers = (s) => (s?.match(/\d+(?:[.,]\d+)?/g) || []).map((n) => n.replace(",", "."));
 
@@ -249,7 +252,12 @@ function score(product, offer) {
   const q = tokens(`${product.brand || ""} ${product.name}`);
   if (!q.length) return 0;
   const o = tokens(offer.full);
-  let s = q.filter((t) => o.some((w) => near(t, w))).length / q.length;
+  const hit = (t) => o.some((w) => near(t, w));
+  // "BILLA PREMIUM" over a garbled name ("озесир") fits every Billa Premium offer: with Billa's own
+  // brand, some word of the name itself must match. (Other brands are telling: GENTLEMAN JACK "диск".)
+  const brand = tokens(product.brand || "");
+  if (brand.length && brand.every((t) => OWN.has(t)) && !tokens(product.name).some(hit)) return 0;
+  let s = q.filter(hit).length / q.length;
   // Pack sizes must agree when both are known ("12 x 0,5 л" vs the 10 л bottle).
   const pq = numbers(product.quantity);
   const oq = numbers(offer.quantity);
@@ -301,7 +309,13 @@ export function applyOffers(perPage, offers, offerOf = new Map()) {
   for (const item of all) {
     if (item.match != null) continue;
     const [from, to] = windowFor(item.page);
-    for (let i = from; i <= to; i++) if (!taken.has(i)) pending.push({ item, i, s: score(item.p, offers[i]) });
+    const mine = [];
+    for (let i = from; i <= to; i++) if (!taken.has(i)) mine.push({ item, i, s: score(item.p, offers[i]) });
+    // A name that fits different offers equally well ("уиски" with its brand unread) says nothing
+    // about which one it is: leave it to the price tags.
+    const top = Math.max(...mine.map((c) => c.s));
+    if (new Set(mine.filter((c) => c.s === top).map((c) => offers[c.i].full)).size > 1) continue;
+    pending.push(...mine);
   }
   pending.sort((a, b) => b.s - a.s);
   for (const c of pending) {
